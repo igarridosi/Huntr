@@ -12,11 +12,11 @@ import { FEATURES } from "@/lib/constants";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  if (!FEATURES.ENABLE_REAL_API) return NextResponse.json({ computedAt: null, points: [] });
+  if (!FEATURES.ENABLE_REAL_API) return NextResponse.json({ computedAt: null, points: [], readings: {} });
   const payload = await getFearGreed().catch((error) => {
     console.error("[fear-greed] failed:", error);
     return undefined;
   });
   if (payload === undefined) return NextResponse.json({ error: "Unavailable" }, { status: 502 });
-  return NextResponse.json(payload ?? { computedAt: null, points: [] });
+  return NextResponse.json(payload ?? { computedAt: null, points: [], readings: {} });
 }

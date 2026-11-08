@@ -9,6 +9,7 @@ import { useFearGreed } from "@/hooks/use-stock-data";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { cn } from "@/lib/utils";
 import {
+  describeReading,
   extremesOf,
   FEAR_GREED_COMPONENTS,
   FEAR_GREED_ZONES,
@@ -17,6 +18,7 @@ import {
   type FearGreedComponent,
   type FearGreedPoint,
   type FearGreedRange,
+  type FearGreedReading,
   type FearGreedZone,
 } from "@/lib/fear-greed";
 
@@ -95,7 +97,7 @@ export function FearGreedCard({ className }: { className?: string }) {
               <SegmentedTabs items={RANGES} value={range} onChange={setRange} ariaLabel="Fear & Greed range" size="sm" />
             </div>
             <History points={pointsIn(points, range)} range={range} />
-            <Signals points={points.slice(-22)} />
+            <Signals points={points.slice(-22)} readings={data?.readings} />
           </>
         )}
       </CardContent>
@@ -379,9 +381,15 @@ const SIGNAL_GRID =
 /**
  * The five signals as instruments: where each reads today on a track of the
  * five zones, how it moved over the last month (a sparkline), and, behind
- * the help mark, what it measures and which way is fear.
+ * the help mark, what it measures, which way is fear, and what it read today.
  */
-function Signals({ points }: { points: FearGreedPoint[] }) {
+function Signals({
+  points,
+  readings,
+}: {
+  points: FearGreedPoint[];
+  readings?: Partial<Record<FearGreedComponent, FearGreedReading>>;
+}) {
   const today = points.at(-1)!;
   return (
     // A container query: the month's sparkline shows only where there is room
@@ -396,11 +404,12 @@ function Signals({ points }: { points: FearGreedPoint[] }) {
         {FEAR_GREED_COMPONENTS.map(({ key, label }) => {
           const value = today.components[key];
           const series = points.map((p) => p.components[key]).filter((v): v is number => v != null);
+          const reading = readings?.[key];
           return (
             <li key={key} className={cn(SIGNAL_GRID, "items-center")}>
               <span className="flex min-w-0 items-center gap-1">
                 <span className="truncate text-[12px] text-snow-peak/85">{label}</span>
-                <InfoTip label={label} text={EXPLAIN[key]} />
+                <InfoTip label={label} text={EXPLAIN[key]} today={reading ? describeReading(key, reading, value) : undefined} />
               </span>
               <ZoneTrack value={value} />
               <span className="hidden @[22rem]:block">
@@ -460,7 +469,7 @@ function Sparkline({ values }: { values: number[] }) {
 }
 
 /** A help mark that shows its text on hover or keyboard focus. */
-function InfoTip({ label, text }: { label: string; text: string }) {
+function InfoTip({ label, text, today }: { label: string; text: string; today?: string }) {
   return (
     <span className="group relative inline-flex shrink-0">
       <button
@@ -476,6 +485,12 @@ function InfoTip({ label, text }: { label: string; text: string }) {
       >
         <span className="mb-1 block font-semibold text-snow-peak">{label}</span>
         {text}
+        {today ? (
+          <span className="mt-2 block border-t border-wolf-border/40 pt-2 text-snow-peak/90">
+            <span className="font-semibold text-snow-peak">Today: </span>
+            {today}
+          </span>
+        ) : null}
       </span>
     </span>
   );
