@@ -96,6 +96,12 @@ export interface EarningsInsight {
   source: EarningsInsightSource;
 }
 
+/** A company as a list shows it; null for whatever could not be read. */
+export interface StockSnapshot {
+  profile: StockProfile | null;
+  quote: StockQuote | null;
+}
+
 export interface MarketIndexQuote {
   symbol: string;
   label: string;

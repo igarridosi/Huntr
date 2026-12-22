@@ -5,10 +5,7 @@ import { useCallback, useMemo } from "react";
 import { STALE_TIMES } from "@/lib/constants";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
-import {
-  fetchStockProfile,
-  fetchStockQuote,
-} from "@/app/actions/stock";
+import { fetchStockSnapshots, withSnapshots } from "@/lib/stock-snapshots";
 import type {
   PortfolioStore,
   Portfolio,
@@ -615,15 +612,7 @@ export function usePortfolio() {
     queryFn: async () => {
       if (!activePortfolio || activePortfolio.positions.length === 0) return [];
 
-      const results = await Promise.all(
-        activePortfolio.positions.map(async (pos) => {
-          const [profile, quote] = await Promise.all([
-            fetchStockProfile(pos.ticker),
-            fetchStockQuote(pos.ticker),
-          ]);
-          return { profile, quote };
-        })
-      );
+      const results = await withSnapshots(activePortfolio.positions, queryClient);
 
       return enrichPositions(
         activePortfolio.positions,
@@ -709,12 +698,14 @@ export function usePortfolio() {
         tickers: string[]
       ): Promise<{ known: Set<string>; unknown: string[] }> => {
         const unique = Array.from(new Set(tickers.map((t) => t.trim().toUpperCase()).filter(Boolean)));
-        const profiles = await Promise.all(unique.map((t) => fetchStockProfile(t)));
+        // Throws if the request fails: the import stops there, rather than
+        // taking every company in the file for one that does not exist.
+        const snapshots = await fetchStockSnapshots(unique);
         const known = new Set<string>();
         const unknown: string[] = [];
 
-        unique.forEach((ticker, idx) => {
-          if (profiles[idx]) known.add(ticker);
+        unique.forEach((ticker) => {
+          if (snapshots[ticker]?.profile) known.add(ticker);
           else unknown.push(ticker);
         });
 
