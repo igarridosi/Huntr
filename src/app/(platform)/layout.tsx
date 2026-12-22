@@ -7,6 +7,7 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { MobileSidebar } from "@/components/layout/mobile-sidebar";
 import { DockSidebar } from "@/components/layout/dock-sidebar";
+import { useScrollTopOnNavigation } from "@/hooks/use-scroll-top-on-navigation";
 import { cn } from "@/lib/utils";
 import { ROUTES } from "@/lib/constants";
 
@@ -26,6 +27,7 @@ export default function PlatformLayout({
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dockExpanded, setDockExpanded] = useState(false);
+  useScrollTopOnNavigation(pathname);
 
   // Insights keeps the full sidebar beside the page; the other sections get
   // the rail, which leaves them the width and keeps the menu one click away.
