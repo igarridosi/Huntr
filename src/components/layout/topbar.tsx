@@ -30,7 +30,10 @@ export function Topbar({
         "bg-wolf-black/80 backdrop-blur-md [@media(prefers-reduced-transparency:reduce)]:bg-wolf-black [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none",
         // No divider: a scroll edge. Content fades into the bar, and only once
         // it is actually passing under it.
-        "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-wolf-black/80 after:to-transparent after:opacity-0 after:transition-opacity after:duration-300 after:content-[''] data-[scrolled]:after:opacity-100 motion-reduce:after:transition-none"
+        "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-wolf-black/80 after:to-transparent after:opacity-0 after:transition-opacity after:duration-300 after:content-[''] data-[scrolled]:after:opacity-100 motion-reduce:after:transition-none",
+        // A page with a bar of its own stuck right below (a ticker's tabs):
+        // the fade would fall on that bar and darken what it says.
+        "[body:has([data-page-bar])_&]:after:hidden"
       )}
     >
       {/* Mobile menu toggle */}

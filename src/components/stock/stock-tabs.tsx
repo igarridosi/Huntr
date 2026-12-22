@@ -81,9 +81,9 @@ export function StockTabs({ ticker, summary, summaryVisible = false }: StockTabs
   }, [pathname]);
 
   return (
-    // Sticky under the topbar (h-14), full-bleed across the page's padding,
+    // Sticky under the topbar (its height at each size), full-bleed across the page's padding,
     // so the sections stay one click away however far down the reader is.
-    <div className="sticky top-14 z-20 -mx-4 bg-wolf-black/85 px-4 backdrop-blur-md lg:-mx-8 lg:px-8">
+    <div data-page-bar className="sticky top-14 z-20 -mx-4 bg-wolf-black/85 px-4 backdrop-blur-md lg:top-[4.25rem] lg:-mx-8 lg:px-8">
     <div className="relative flex items-center gap-4">
       {/* A soft edge rather than a hard rule under the whole row. */}
       <div
