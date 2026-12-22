@@ -64,17 +64,18 @@ async function importCsv(csv: string, positions: Portfolio["positions"]) {
   const client = new QueryClient();
   client.setQueryData(key, before);
 
-  let run: ((csv: string) => Promise<PortfolioImportResult>) | undefined;
-  function Probe() {
-    run = usePortfolio().importFromCSV;
+  const onRender = vi.fn<(run: (csv: string) => Promise<PortfolioImportResult>) => void>();
+  function Probe({ report }: { report: typeof onRender }) {
+    report(usePortfolio().importFromCSV);
     return null;
   }
-  renderToString(createElement(QueryClientProvider, { client }, createElement(Probe)));
+  renderToString(createElement(QueryClientProvider, { client }, createElement(Probe, { report: onRender })));
+  const run = onRender.mock.calls[0][0];
 
   let result: PortfolioImportResult | null = null;
   let error: unknown = null;
   try {
-    result = await run!(csv);
+    result = await run(csv);
   } catch (e) {
     error = e;
   }
@@ -96,6 +97,9 @@ const formats = {
       ...rows.map(([t, n], i) => `Market ${n < 0 ? "sell" : "buy"},2026-02-0${i + 1} 10:00:00,X,${t},N,${i},${Math.abs(n)},50`),
     ].join("\n"),
 };
+
+// Each import loads the server modules afresh, which a busy machine does slowly.
+vi.setConfig({ testTimeout: 30_000 });
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
