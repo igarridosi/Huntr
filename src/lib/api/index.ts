@@ -18,6 +18,7 @@ import type {
   StockQuote,
   MarketIndexQuote,
   EarningsInsight,
+  StockLookup,
 } from "@/types/stock";
 import type { CompanyFinancials } from "@/types/financials";
 import type { SearchEntry } from "@/lib/mock-data/search-index";
@@ -90,6 +91,15 @@ export async function getStockProfile(
   return mock.getStockProfile(ticker);
 }
 
+/** `getStockProfile`, telling a company that does not exist from a failed read. */
+export async function lookupStockProfile(ticker: string): Promise<StockLookup<StockProfile>> {
+  if (FEATURES.ENABLE_REAL_API) {
+    return yahoo.lookupProfile(ticker);
+  }
+  const data = await mock.getStockProfile(ticker);
+  return data ? { status: "found", data } : { status: "missing", data: null };
+}
+
 export async function getAllProfiles(): Promise<StockProfile[]> {
   if (FEATURES.ENABLE_REAL_API) {
     // Read from Supabase tickers table (seeded data with name + sector)
@@ -112,6 +122,15 @@ export async function getStockQuote(
     return yahoo.getPrice(ticker);
   }
   return mock.getStockQuote(ticker);
+}
+
+/** `getStockQuote`, telling a company that does not exist from a failed read. */
+export async function lookupStockQuote(ticker: string): Promise<StockLookup<StockQuote>> {
+  if (FEATURES.ENABLE_REAL_API) {
+    return yahoo.lookupPrice(ticker);
+  }
+  const data = await mock.getStockQuote(ticker);
+  return data ? { status: "found", data } : { status: "missing", data: null };
 }
 
 export async function getAllQuotes(): Promise<StockQuote[]> {

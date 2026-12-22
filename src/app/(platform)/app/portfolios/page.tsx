@@ -79,6 +79,7 @@ import { useBatchDailyHistory, useBatchPeriodPerformance, useSearch } from "@/ho
 import { formatCurrency, formatPercent, cn, enterDelay } from "@/lib/utils";
 import { useChartColors } from "@/hooks/use-chart-colors";
 import { useSupabase } from "@/providers/supabase-provider";
+import { MarketDataUnavailableError } from "@/lib/stock-snapshots";
 import { ROUTES } from "@/lib/constants";
 import type {
   EnrichedPosition,
@@ -549,10 +550,13 @@ function ImportCsvDialog({
           message: `${result.importedCount} positions imported.${skippedUnknownMessage}`,
           variant: result.skippedUnknownTickers.length ? "warning" : "success",
         });
-      } catch {
+      } catch (error) {
         onNotify({
           title: "Import failed",
-          message: "Please verify the CSV format and try again.",
+          message:
+            error instanceof MarketDataUnavailableError
+              ? "Market data is unavailable right now, so nothing was changed. Please try again in a few minutes."
+              : "Please verify the CSV format and try again.",
           variant: "error",
         });
       } finally {

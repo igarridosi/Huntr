@@ -1,23 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const getStockProfile = vi.fn();
-const getStockQuote = vi.fn();
+const lookupStockProfile = vi.fn();
+const lookupStockQuote = vi.fn();
 vi.mock("@/lib/api", () => ({
-  getStockProfile: (t: string) => getStockProfile(t),
-  getStockQuote: (t: string) => getStockQuote(t),
+  lookupStockProfile: (t: string) => lookupStockProfile(t),
+  lookupStockQuote: (t: string) => lookupStockQuote(t),
 }));
 
 import { GET } from "../route";
 import { MAX_SNAPSHOT_TICKERS } from "@/lib/stock-snapshots";
 
 const get = (query: string) => GET(new NextRequest(`http://localhost/api/market/snapshots${query}`));
+const found = (data: unknown) => ({ status: "found", data });
+const missing = { status: "missing", data: null };
+const unavailable = { status: "unavailable", data: null };
 const names = (n: number) => Array.from({ length: n }, (_, i) => `T${i}`);
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  getStockProfile.mockReset().mockImplementation(async (ticker: string) => ({ ticker, sector: "Technology" }));
-  getStockQuote.mockReset().mockImplementation(async (ticker: string) => ({ ticker, price: 10 }));
+  lookupStockProfile.mockReset().mockImplementation(async (ticker: string) => found({ ticker, sector: "Technology" }));
+  lookupStockQuote.mockReset().mockImplementation(async (ticker: string) => found({ ticker, price: 10 }));
 });
 
 describe("GET /api/market/snapshots", () => {
@@ -25,14 +28,14 @@ describe("GET /api/market/snapshots", () => {
     "refuses %j without reading anything",
     async (query) => {
       expect((await get(query)).status).toBe(400);
-      expect(getStockProfile).not.toHaveBeenCalled();
-      expect(getStockQuote).not.toHaveBeenCalled();
+      expect(lookupStockProfile).not.toHaveBeenCalled();
+      expect(lookupStockQuote).not.toHaveBeenCalled();
     }
   );
 
   it("takes the maximum and refuses one more", async () => {
     expect((await get(`?tickers=${names(MAX_SNAPSHOT_TICKERS + 1).join(",")}`)).status).toBe(400);
-    expect(getStockProfile).not.toHaveBeenCalled();
+    expect(lookupStockProfile).not.toHaveBeenCalled();
 
     const res = await get(`?tickers=${names(MAX_SNAPSHOT_TICKERS).join(",")}`);
     expect(res.status).toBe(200);
@@ -42,8 +45,8 @@ describe("GET /api/market/snapshots", () => {
   it("reads a repeated company once, whatever its case", async () => {
     const res = await get("?tickers=aapl,AAPL,%20msft");
     expect(Object.keys(await res.json()).sort()).toEqual(["AAPL", "MSFT"]);
-    expect(getStockProfile).toHaveBeenCalledTimes(2);
-    expect(getStockQuote).toHaveBeenCalledTimes(2);
+    expect(lookupStockProfile).toHaveBeenCalledTimes(2);
+    expect(lookupStockQuote).toHaveBeenCalledTimes(2);
   });
 
   it("returns the profile with its sector, and the quote", async () => {
@@ -53,41 +56,54 @@ describe("GET /api/market/snapshots", () => {
   });
 
   it("one company failing leaves the others whole", async () => {
-    getStockProfile.mockImplementation(async (ticker: string) => {
+    lookupStockProfile.mockImplementation(async (ticker: string) => {
       if (ticker === "BAD") throw new Error("upstream");
-      return { ticker };
+      return found({ ticker });
     });
-    getStockQuote.mockImplementation(async (ticker: string) => {
+    lookupStockQuote.mockImplementation(async (ticker: string) => {
       if (ticker === "BAD") throw new Error("upstream");
-      return { ticker };
+      return found({ ticker });
     });
     const res = await get("?tickers=AAPL,BAD,MSFT");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       AAPL: { profile: { ticker: "AAPL" }, quote: { ticker: "AAPL" } },
-      BAD: { profile: null, quote: null },
+      BAD: { profile: null, quote: null, unavailable: true },
       MSFT: { profile: { ticker: "MSFT" }, quote: { ticker: "MSFT" } },
     });
   });
 
+  it("says which companies could not be asked about, and which do not exist", async () => {
+    const profiles: Record<string, unknown> = { NOPE: missing, DOWN: unavailable, HALF: missing, PRICED: found({}) };
+    const quotes: Record<string, unknown> = { NOPE: missing, DOWN: unavailable, HALF: unavailable, PRICED: unavailable };
+    lookupStockProfile.mockImplementation(async (ticker: string) => profiles[ticker]);
+    lookupStockQuote.mockImplementation(async (ticker: string) => quotes[ticker]);
+    expect(await (await get("?tickers=NOPE,DOWN,HALF,PRICED")).json()).toEqual({
+      NOPE: { profile: null, quote: null },
+      DOWN: { profile: null, quote: null, unavailable: true },
+      HALF: { profile: null, quote: null, unavailable: true },
+      PRICED: { profile: {}, quote: null },
+    });
+  });
+
   it("an unknown company is an answer; every read failing is an outage", async () => {
-    getStockProfile.mockResolvedValue(null);
-    getStockQuote.mockResolvedValue(null);
+    lookupStockProfile.mockResolvedValue(missing);
+    lookupStockQuote.mockResolvedValue(missing);
     expect((await get("?tickers=NOPE")).status).toBe(200);
 
-    getStockProfile.mockRejectedValue(new Error("down"));
-    getStockQuote.mockRejectedValue(new Error("down"));
+    lookupStockProfile.mockResolvedValue(unavailable);
+    lookupStockQuote.mockResolvedValue(unavailable);
     expect((await get("?tickers=AAPL,MSFT")).status).toBe(502);
   });
 
   it("reads at most 8 companies at a time", async () => {
     let running = 0;
     let peak = 0;
-    getStockProfile.mockImplementation(async (ticker: string) => {
+    lookupStockProfile.mockImplementation(async (ticker: string) => {
       peak = Math.max(peak, ++running);
       await new Promise((resolve) => setTimeout(resolve, 1));
       running -= 1;
-      return { ticker };
+      return found({ ticker });
     });
     await get(`?tickers=${names(30).join(",")}`);
     expect(peak).toBe(8);

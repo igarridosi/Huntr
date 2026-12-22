@@ -5,7 +5,7 @@ import { useCallback, useMemo } from "react";
 import { STALE_TIMES } from "@/lib/constants";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
-import { fetchStockSnapshots, withSnapshots } from "@/lib/stock-snapshots";
+import { findKnownTickers, withSnapshots } from "@/lib/stock-snapshots";
 import type {
   PortfolioStore,
   Portfolio,
@@ -694,22 +694,19 @@ export function usePortfolio() {
 
       const headers = rows[0].map((h) => h.toLowerCase());
 
+      // Companies already held stay whatever the market data says about them
+      // (delisted, renamed): only a sale in the file takes one out.
+      const held = new Set(activePortfolio?.positions.map((p) => p.ticker) ?? []);
+
       const validateKnownTickers = async (
         tickers: string[]
       ): Promise<{ known: Set<string>; unknown: string[] }> => {
         const unique = Array.from(new Set(tickers.map((t) => t.trim().toUpperCase()).filter(Boolean)));
-        // Throws if the request fails: the import stops there, rather than
-        // taking every company in the file for one that does not exist.
-        const snapshots = await fetchStockSnapshots(unique);
-        const known = new Set<string>();
-        const unknown: string[] = [];
-
-        unique.forEach((ticker) => {
-          if (snapshots[ticker]?.profile) known.add(ticker);
-          else unknown.push(ticker);
-        });
-
-        return { known, unknown };
+        // Throws if any company could not be looked up: the import stops
+        // there, before anything has changed.
+        const found = await findKnownTickers(unique);
+        const known = new Set(unique.filter((ticker) => found.has(ticker) || held.has(ticker)));
+        return { known, unknown: unique.filter((ticker) => !known.has(ticker)) };
       };
 
       // Format A (legacy app CSV): Ticker,Shares,Avg Cost,Added At,Notes
@@ -766,7 +763,7 @@ export function usePortfolio() {
                 added_at: new Date().toISOString(),
                 notes: value.notes,
               }))
-              .filter((pos) => pos.shares > 0 && pos.avg_cost > 0);
+              .filter((pos) => pos.shares > 0 && (pos.avg_cost > 0 || held.has(pos.ticker)));
 
             return { ...p, positions };
           }),
@@ -892,13 +889,15 @@ export function usePortfolio() {
               notes: "",
             };
           })
-          .filter((p) => p.shares > 0 && p.avg_cost > 0);
+          .filter((p) => p.shares > 0 && (p.avg_cost > 0 || held.has(p.ticker)));
 
+        // Only what the file brings needs looking up.
+        const traded = new Set(importedTransactions.map((t) => t.ticker));
         const { known, unknown } = await validateKnownTickers(
-          importedPositions.map((p) => p.ticker)
+          importedPositions.map((p) => p.ticker).filter((ticker) => traded.has(ticker))
         );
 
-        const filteredPositions = importedPositions.filter((p) => known.has(p.ticker));
+        const filteredPositions = importedPositions.filter((p) => known.has(p.ticker) || held.has(p.ticker));
 
         updateStore((s) => ({
           ...s,

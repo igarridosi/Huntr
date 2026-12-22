@@ -10,12 +10,15 @@
  *
  * Built from the single-ticker reads, not `getBatchProfiles`: that one leaves
  * sector, industry and description empty, and the portfolio groups by sector.
+ *
+ * A company whose profile is null carries `unavailable: true` when it could
+ * not be asked about; without it, the company does not exist.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import * as dataService from "@/lib/api";
 import { MAX_SNAPSHOT_TICKERS } from "@/lib/stock-snapshots";
-import type { StockSnapshot } from "@/types/stock";
+import type { StockLookup, StockSnapshot } from "@/types/stock";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -38,16 +41,19 @@ export async function GET(req: NextRequest) {
   }
 
   const snapshots: Record<string, StockSnapshot> = {};
-  let answered = 0;
+  let reachable = false;
   // A failed read costs that field of that company, not the list.
-  const read = async <T>(ticker: string, load: (ticker: string) => Promise<T | null>): Promise<T | null> => {
+  const read = async <T>(
+    ticker: string,
+    lookup: (ticker: string) => Promise<StockLookup<T>>
+  ): Promise<StockLookup<T>> => {
     try {
-      const value = await load(ticker);
-      answered += 1;
-      return value;
+      const result = await lookup(ticker);
+      if (result.status !== "unavailable") reachable = true;
+      return result;
     } catch (error) {
       console.error(`[snapshots] ${ticker} failed:`, error);
-      return null;
+      return { status: "unavailable", data: null };
     }
   };
 
@@ -55,16 +61,23 @@ export async function GET(req: NextRequest) {
   const worker = async () => {
     for (const ticker of queue) {
       const [profile, quote] = await Promise.all([
-        read(ticker, dataService.getStockProfile),
-        read(ticker, dataService.getStockQuote),
+        read(ticker, dataService.lookupStockProfile),
+        read(ticker, dataService.lookupStockQuote),
       ]);
-      snapshots[ticker] = { profile, quote };
+      // A profile proves the company exists; without one, both reads have to
+      // agree that it does not.
+      const unsure = !profile.data && (profile.status === "unavailable" || quote.status !== "missing");
+      snapshots[ticker] = {
+        profile: profile.data,
+        quote: quote.data,
+        ...(unsure ? { unavailable: true as const } : {}),
+      };
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, tickers.length) }, worker));
 
   // Nothing could be read at all: an outage, not a list of unknown companies.
-  if (answered === 0) {
+  if (!reachable) {
     return NextResponse.json({ error: "Upstream failure" }, { status: 502 });
   }
   return NextResponse.json(snapshots);

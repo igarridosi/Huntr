@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@/lib/constants";
-import { fetchStockSnapshots, MAX_SNAPSHOT_TICKERS, withSnapshots } from "../stock-snapshots";
+import { fetchStockSnapshots, MarketDataUnavailableError, MAX_SNAPSHOT_TICKERS, withSnapshots } from "../stock-snapshots";
 
 /** Answers like the route, but backwards: the order must come from the items. */
 function serve(missing: string[] = []) {
@@ -100,5 +100,12 @@ describe("fetchStockSnapshots", () => {
   it("throws when the request fails, rather than reporting unknown companies", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Upstream failure" }, { status: 502 })));
     await expect(fetchStockSnapshots(["AAPL"])).rejects.toThrow("502");
+  });
+
+  it("tells an outage from a request it got wrong", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(fetchStockSnapshots(["AAPL"])).rejects.toBeInstanceOf(MarketDataUnavailableError);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Invalid tickers" }, { status: 400 })));
+    await expect(fetchStockSnapshots(["A B"])).rejects.not.toBeInstanceOf(MarketDataUnavailableError);
   });
 });
