@@ -32,7 +32,7 @@ import {
   YAxis,
 } from "recharts";
 import { useAllProfiles, useAllQuotes } from "@/hooks/use-stock-data";
-import { useWatchlist } from "@/hooks/use-watchlist";
+import { useWatchlistLists } from "@/hooks/use-watchlist";
 import { useChartColors } from "@/hooks/use-chart-colors";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
@@ -806,7 +806,7 @@ export default function EarningsPage() {
 
   const { data: quotes = [], isLoading: quotesLoading, isError: quotesError, refetch: refetchQuotes } = useAllQuotes();
   const { data: profiles = [], isError: profilesError, refetch: refetchProfiles } = useAllProfiles();
-  const { lists } = useWatchlist();
+  const { lists } = useWatchlistLists();
   const { user } = useSupabase();
   const { openGate } = useAuthGate();
 

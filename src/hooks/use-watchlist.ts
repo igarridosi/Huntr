@@ -249,7 +249,12 @@ export function useListEntries(list: WatchlistList | undefined) {
   });
 }
 
-export function useWatchlist() {
+/**
+ * The watchlists and everything that can be done to them (membership, notes,
+ * tags, buy prices, alerts), without a single quote: for a control or a page
+ * that never shows the companies' figures. `useWatchlist` adds those.
+ */
+export function useWatchlistLists() {
   const { supabase, user, isLoading: isAuthLoading } = useSupabase();
   const { openGate } = useAuthGate();
   const queryClient = useQueryClient();
@@ -660,27 +665,6 @@ export function useWatchlist() {
     [alerts, alertsQueryKey, queryClient, store, supabase, user, watchlistQueryKey]
   );
 
-  // ── Data Enrichment ──
-
-  const enrichedQuery = useListEntries(activeList);
-
-  // Merge enriched data with latest store metadata so notes/tags
-  // updates reflect instantly without waiting for a re-fetch.
-  const data = useMemo(() => {
-    const enriched = enrichedQuery.data ?? [];
-    if (!activeList) return enriched;
-    return enriched.map((e) => {
-      const storeItem = activeList.items.find((i) => i.ticker === e.ticker);
-      if (!storeItem) return e;
-      return {
-        ...e,
-        notes: storeItem.notes,
-        tags: storeItem.tags,
-        target_price: storeItem.target_price,
-      };
-    });
-  }, [enrichedQuery.data, activeList]);
-
   // ── Import / Export ──
 
   const exportToCSV = useCallback((): string => {
@@ -715,11 +699,6 @@ export function useWatchlist() {
   );
 
   return {
-    // Enriched data (with instant metadata sync)
-    data,
-    isLoading: isAuthLoading || enrichedQuery.isLoading || storeQuery.isLoading,
-    isError: enrichedQuery.isError,
-
     // List management
     lists,
     activeListId,
@@ -764,5 +743,40 @@ export function useWatchlist() {
     // Backward compat (mutation states)
     isAdding: false,
     isRemoving: false,
+  };
+}
+
+/** `useWatchlistLists`, plus the active list's companies with their profile and quote. */
+export function useWatchlist() {
+  const { isLoading: isAuthLoading } = useSupabase();
+  const storeQuery = useWatchlistStore();
+  const watchlists = useWatchlistLists();
+  const { activeList } = watchlists;
+  const enrichedQuery = useListEntries(activeList);
+
+  // Merge enriched data with latest store metadata so notes/tags
+  // updates reflect instantly without waiting for a re-fetch.
+  const data = useMemo(() => {
+    const enriched = enrichedQuery.data ?? [];
+    if (!activeList) return enriched;
+    return enriched.map((e) => {
+      const storeItem = activeList.items.find((i) => i.ticker === e.ticker);
+      if (!storeItem) return e;
+      return {
+        ...e,
+        notes: storeItem.notes,
+        tags: storeItem.tags,
+        target_price: storeItem.target_price,
+      };
+    });
+  }, [enrichedQuery.data, activeList]);
+
+  return {
+    ...watchlists,
+
+    // Enriched data (with instant metadata sync)
+    data,
+    isLoading: isAuthLoading || enrichedQuery.isLoading || storeQuery.isLoading,
+    isError: enrichedQuery.isError,
   };
 }

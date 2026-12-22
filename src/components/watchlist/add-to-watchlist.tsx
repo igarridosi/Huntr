@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Check, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { useWatchlist } from "@/hooks/use-watchlist";
+import { useWatchlistLists } from "@/hooks/use-watchlist";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
 
@@ -24,7 +24,7 @@ export function AddToWatchlist({
     isInWatchlist,
     isAdding,
     isRemoving,
-  } = useWatchlist();
+  } = useWatchlistLists();
   const { user } = useSupabase();
   const { openGate } = useAuthGate();
 
