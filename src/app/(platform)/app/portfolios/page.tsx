@@ -1788,6 +1788,9 @@ const SECTOR_COLORS: Record<string, { dotClass: string; hex: string }> = {
   "Health Care":               { dotClass: "bg-pink-500",    hex: "#EC4899" },
   "Health Sciences":           { dotClass: "bg-pink-500",    hex: "#EC4899" },
 
+  // ── Funds: every sector at once (300° fuchsia) ───────────
+  Funds:                       { dotClass: "bg-fuchsia-300", hex: "#F0ABFC" },
+
   // ── Neutral fallback ─────────────────────────────────────
   Unknown:                     { dotClass: "bg-slate-500",   hex: "#64748B" },
   Other:                       { dotClass: "bg-slate-500",   hex: "#64748B" },

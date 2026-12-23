@@ -83,6 +83,7 @@ export function mapToStockProfile(
     name: price?.longName ?? price?.shortName ?? ticker.toUpperCase(),
     sector: sanitizeSector(profile?.sector, ticker),
     industry: profile?.industry ?? "Unknown",
+    ...(price?.quoteType ? { quote_type: price.quoteType } : {}),
     exchange: price?.exchangeName ?? price?.exchange ?? "Unknown",
     currency: price?.currency ?? "USD",
     country: profile?.country ?? "Unknown",

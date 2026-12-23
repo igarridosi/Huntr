@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { EnrichedPosition } from "@/types/portfolio";
-import { sectorGroups } from "../sectors";
+import { sectorGroups, sectorOf } from "../sectors";
 
 const pos = (ticker: string, sector: string | null, market_value: number, cost_basis: number, day_gain_loss: number) =>
   ({
@@ -12,6 +12,16 @@ const pos = (ticker: string, sector: string | null, market_value: number, cost_b
     day_gain_loss,
     weight: market_value / 1000,
   }) as unknown as EnrichedPosition;
+
+it("calls a fund a fund only when Yahoo does", () => {
+  const profile = (sector: string, quote_type?: string, name = "Acme") => ({ sector, quote_type, name }) as EnrichedPosition["profile"];
+  expect(sectorOf(profile("Unknown", "ETF"))).toBe("Funds");
+  expect(sectorOf(profile("Unknown", "MUTUALFUND"))).toBe("Funds");
+  expect(sectorOf(profile("Unknown", "EQUITY", "Acme Index Fund ETF"))).toBe("Unknown");
+  expect(sectorOf(profile("Unknown", undefined, "Acme UCITS ETF"))).toBe("Unknown");
+  expect(sectorOf(profile("Energy", "EQUITY"))).toBe("Energy");
+  expect(sectorOf(null)).toBe("Unknown");
+});
 
 it("joins the names of one sector, and works out its weight and changes on the whole", () => {
   const groups = sectorGroups([

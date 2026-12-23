@@ -2,7 +2,7 @@ import { toGicsSector } from "@/lib/screener/sectors";
 import type { EnrichedPosition } from "@/types/portfolio";
 
 export interface SectorGroup {
-  /** A GICS name, or "Unknown" (funds, and companies without one). */
+  /** A GICS name, "Funds", or "Unknown" for a company without one. */
   sector: string;
   positions: EnrichedPosition[];
   market_value: number;
@@ -13,6 +13,13 @@ export interface SectorGroup {
   allPct: number;
 }
 
+const FUND_TYPES = new Set(["ETF", "MUTUALFUND"]);
+
+/** Whether it is a fund is for Yahoo to say: a name with "Fund" in it proves nothing. */
+export function sectorOf(profile: EnrichedPosition["profile"]): string {
+  return toGicsSector(profile?.sector) ?? (FUND_TYPES.has(profile?.quote_type ?? "") ? "Funds" : "Unknown");
+}
+
 /**
  * The positions by sector, largest first. Profiles name one sector in more
  * than one way ("Technology", "Information Technology"), so the names are
@@ -21,7 +28,7 @@ export interface SectorGroup {
 export function sectorGroups(positions: readonly EnrichedPosition[]): SectorGroup[] {
   const groups = new Map<string, EnrichedPosition[]>();
   for (const pos of positions) {
-    const sector = toGicsSector(pos.profile?.sector) ?? "Unknown";
+    const sector = sectorOf(pos.profile);
     const group = groups.get(sector);
     if (group) group.push(pos);
     else groups.set(sector, [pos]);
