@@ -84,6 +84,7 @@ async function importCsv(csv: string, positions: Portfolio["positions"]) {
     result,
     noMarketData: error instanceof MarketDataUnavailableError,
     unchanged: after === before && upsert.mock.calls.length === 0,
+    positions: after.portfolios[0].positions,
     shares: Object.fromEntries(after.portfolios[0].positions.map((p) => [p.ticker, p.shares])),
   };
 }
