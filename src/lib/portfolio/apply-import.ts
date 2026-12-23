@@ -1,13 +1,11 @@
-import { combine } from "@/lib/portfolio/parse-positions";
+import { addLot, originalOf, withoutOriginal, type Lot } from "@/lib/portfolio/cost";
 import type { Portfolio, PortfolioPosition } from "@/types/portfolio";
 
 export type ImportMode = "add" | "replace";
 
 /** A position ready to save: its price already in the company's quote currency. */
-export interface ImportedPosition {
+export interface ImportedPosition extends Lot {
   ticker: string;
-  shares: number;
-  avg_cost: number;
 }
 
 /** The held tickers a "replace" would take out. */
@@ -28,11 +26,10 @@ export function applyImport(
   mode: ImportMode,
   now: string
 ): Portfolio {
-  const incoming = new Map<string, { shares: number; price: number }>();
-  for (const { ticker, shares, avg_cost } of imported) {
-    const lot = { shares, price: avg_cost };
+  const incoming = new Map<string, Lot>();
+  for (const { ticker, ...lot } of imported) {
     const before = incoming.get(ticker);
-    incoming.set(ticker, before ? combine(before, lot) : lot);
+    incoming.set(ticker, before ? addLot(before, lot) : lot);
   }
   if (incoming.size === 0) return portfolio;
 
@@ -44,11 +41,14 @@ export function applyImport(
       if (mode === "add") positions.push(held);
       continue;
     }
-    const next = mode === "add" ? combine({ shares: held.shares, price: held.avg_cost }, lot) : lot;
-    positions.push({ ...held, shares: next.shares, avg_cost: next.price });
+    positions.push(
+      mode === "add"
+        ? addLot(held, lot)
+        : { ...withoutOriginal(held), shares: lot.shares, avg_cost: lot.avg_cost, ...originalOf(lot) }
+    );
   }
   for (const [ticker, lot] of incoming) {
-    positions.push({ ticker, shares: lot.shares, avg_cost: lot.price, added_at: now, notes: "" });
+    positions.push({ ticker, shares: lot.shares, avg_cost: lot.avg_cost, ...originalOf(lot), added_at: now, notes: "" });
   }
   return { ...portfolio, positions };
 }

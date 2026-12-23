@@ -5,7 +5,11 @@
 export interface PortfolioPosition {
   ticker: string;
   shares: number;
-  avg_cost: number;         // Average cost per share
+  /** Average cost per share, in the currency the company is quoted in. */
+  avg_cost: number;
+  /** The same as the user wrote it, in the currency they paid in. Absent in older positions. */
+  original_cost?: number;
+  original_currency?: string;
   added_at: string;         // ISO date
   notes: string;
 }

@@ -113,7 +113,7 @@ describe("exchange rates", () => {
 describe("the preview", () => {
   it("converts to each company's currency and says what is new", async () => {
     const [apple, vodafone] = await preview("AAPL,2,100\nVOD.L,10,1", "EUR", ["AAPL"]);
-    expect(apple).toMatchObject({ status: "updated", name: "Apple Inc.", position: { ticker: "AAPL", shares: 2, avg_cost: 120 } });
+    expect(apple).toMatchObject({ status: "updated", name: "Apple Inc.", position: { ticker: "AAPL", shares: 2, avg_cost: 120, original_cost: 100, original_currency: "EUR" } });
     expect(vodafone).toMatchObject({ status: "new", quoteCurrency: "GBp", position: { avg_cost: 80 } });
   });
 

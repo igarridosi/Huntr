@@ -49,6 +49,33 @@ describe("replacing", () => {
   });
 });
 
+describe("what was paid, in its own currency", () => {
+  const euros = { original_cost: 100, original_currency: "EUR" };
+  const [apple, ...rest] = portfolio.positions;
+  const holding = { ...portfolio, positions: [{ ...apple, ...euros }, ...rest] };
+  const paste = (extra: object) => [{ ticker: "AAPL", shares: 30, avg_cost: 200, ...extra }];
+
+  it("is kept for a new company", () => {
+    expect(applyImport({ ...portfolio, positions: [] }, paste(euros), "add", NOW).positions[0]).toMatchObject(euros);
+  });
+  it("is averaged when the currencies are the same", () => {
+    const [position] = applyImport(holding, paste({ original_cost: 180, original_currency: "EUR" }), "add", NOW).positions;
+    expect(position).toMatchObject({ shares: 40, avg_cost: 175, original_cost: 160, original_currency: "EUR" });
+  });
+  it.each([
+    ["another currency", holding, { original_cost: 180, original_currency: "USD" }],
+    ["an older position without it", portfolio, euros],
+    ["a paste without it", holding, {}],
+  ])("is not made up when adding to %s", (_, before, extra) => {
+    expect(applyImport(before, paste(extra), "add", NOW).positions[0]).toEqual({ ...apple, shares: 40, avg_cost: 175 });
+  });
+  it("is the new one, or none, when replacing", () => {
+    const dollars = { original_cost: 180, original_currency: "USD" };
+    expect(applyImport(holding, paste(dollars), "replace", NOW).positions[0]).toMatchObject(dollars);
+    expect(applyImport(holding, paste({}), "replace", NOW).positions[0]).not.toHaveProperty("original_cost");
+  });
+});
+
 describe.each(["add", "replace"] as const)("in both modes (%s)", (mode) => {
   it("does not touch the history, the realised gain, the cash or the original", () => {
     const before = structuredClone(portfolio);

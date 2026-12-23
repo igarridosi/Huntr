@@ -111,6 +111,18 @@ describe.each(Object.entries(formats))("importing a %s CSV", (_format, csv) => {
     expect(out.result).toMatchObject({ success: true, skippedUnknownTickers: [] });
   });
 
+  it("keeps what was paid for the positions it does not touch, and only for those", async () => {
+    yahoo();
+    const paid = { original_cost: 90, original_currency: "EUR" };
+    const { positions } = await importCsv("Ticker,Shares,Avg Cost\nKO,5,100", [
+      { ...position("AAPL", 5), ...paid },
+      { ...position("KO", 5), ...paid },
+    ]);
+    expect(positions.find((p) => p.ticker === "AAPL")).toMatchObject(paid);
+    expect(positions.find((p) => p.ticker === "KO")).toMatchObject({ shares: 10 });
+    expect(positions.find((p) => p.ticker === "KO")).not.toHaveProperty("original_cost");
+  });
+
   it("changes nothing when Yahoo is down", async () => {
     quoteSummary.mockRejectedValue(new TypeError("fetch failed"));
     const out = await importCsv(csv([["AAPL", 2], ["MSFT", 3]]), [position("KO", 5)]);

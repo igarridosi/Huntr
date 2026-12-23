@@ -96,6 +96,6 @@ export function previewRow(
   }
   return {
     ...row(context.held.has(found.ticker) ? "updated" : "new"),
-    position: { ticker: found.ticker, shares, avg_cost: converted },
+    position: { ticker: found.ticker, shares, avg_cost: converted, original_cost: price, original_currency: context.currency },
   };
 }

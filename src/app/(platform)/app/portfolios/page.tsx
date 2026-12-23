@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { useState, useMemo, useCallback, useContext, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
@@ -80,6 +80,7 @@ import { PriceGhost } from "@/components/stock/price-ghost";
 import { SectionTitle } from "@/components/portfolio/section-title";
 import { usePortfolio } from "@/hooks/use-portfolio";
 import { MoneyCurrency, useMoney } from "@/components/portfolio/money";
+import { formatAvgCost } from "@/lib/portfolio/cost";
 import { useCloses } from "@/hooks/use-closes";
 import { currentHoldings, myReturn, NO_EVOLUTION, tickersSince, unexplainedShares, type EvolutionPoint } from "@/lib/portfolio/evolution";
 import { converter, formatQuote, fxSymbols, type Convert } from "@/lib/portfolio/prices";
@@ -445,7 +446,7 @@ function EditPositionDialog({
                 />
               </div>
               <div>
-                <label className="text-[11px] text-mist mb-1 block">Avg Cost ($)</label>
+                <label className="text-[11px] text-mist mb-1 block">Avg Cost ({position.quote?.currency || "USD"})</label>
                 <Input
                   type="number"
                   step="any"
@@ -2321,6 +2322,7 @@ function PositionTable({
   sortDir: SortDir;
   onSort: (key: SortKey) => void;
 }) {
+  const displayCurrency = useContext(MoneyCurrency);
   const money = useMoney();
   const columns: { key: SortKey; label: string; headerClass?: string }[] = [
     { key: "ticker", label: "Ticker", headerClass: "text-left" },
@@ -2368,7 +2370,7 @@ function PositionTable({
         </Link>
       </td>
       <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{pos.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</td>
-      <td className="py-2.5 px-2 text-right font-mono text-mist">{formatQuote(pos.avg_cost, pos.quote?.currency)}</td>
+      <td className="py-2.5 px-2 text-right font-mono text-mist">{formatAvgCost(pos, pos.quote?.currency, displayCurrency)}</td>
       <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{formatQuote(pos.quote?.price ?? 0, pos.quote?.currency)}</td>
       <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{money(pos.market_value, { compact: pos.market_value >= 1_000_000 })}</td>
       <td className="py-2.5 px-2 text-right">
@@ -2491,6 +2493,7 @@ function PositionCards({
   onEdit: (position: EnrichedPosition) => void;
   onRemove: (ticker: string) => void;
 }) {
+  const displayCurrency = useContext(MoneyCurrency);
   const money = useMoney();
   if (isLoading) {
     return (
@@ -2584,7 +2587,7 @@ function PositionCards({
               </div>
               <div>
                 <p className="text-[10px] text-mist">Avg Cost</p>
-                <p className="text-xs font-mono text-snow-peak">{formatQuote(pos.avg_cost, pos.quote?.currency)}</p>
+                <p className="text-xs font-mono text-snow-peak">{formatAvgCost(pos, pos.quote?.currency, displayCurrency)}</p>
               </div>
               <div>
                 <p className="text-[10px] text-mist">Weight</p>
