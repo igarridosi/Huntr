@@ -657,20 +657,15 @@ export function usePortfolio() {
       activePortfolio.positions.map((p) => [p.ticker, p] as const)
     );
 
-    // Keep only positions that still exist in the store.
-    return enriched
-      .filter((e) => storeByTicker.has(e.ticker))
-      .map((e) => {
-        const storePos = storeByTicker.get(e.ticker);
-        if (!storePos) return e;
-      return {
-        ...e,
-        shares: storePos.shares,
-        avg_cost: storePos.avg_cost,
-        added_at: storePos.added_at,
-        notes: storePos.notes,
-      };
-      });
+    // Keep only positions that still exist in the store, and work their value
+    // out again: the prices are fetched per company, so buying more of one
+    // already held does not fetch anything.
+    const current = enriched.filter((e) => storeByTicker.has(e.ticker));
+    return enrichPositions(
+      current.map((e) => storeByTicker.get(e.ticker)!),
+      current.map((e) => e.profile),
+      current.map((e) => e.quote)
+    );
   }, [enrichedQuery.data, activePortfolio]);
 
   // ── Summary ──
