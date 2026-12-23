@@ -12,7 +12,7 @@ import {
   useNewsAssets,
   useHuntingGroundMetrics,
 } from "@/hooks/use-stock-data";
-import { useWatchlist } from "@/hooks/use-watchlist";
+import { useWatchlistLists } from "@/hooks/use-watchlist";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
 import { Button } from "@/components/ui/button";
@@ -62,7 +62,7 @@ export default function InsightsPage() {
   const [selectedLists, setSelectedLists] = useState<string[]>([]);
   const { data: quotes = [], isLoading, isError: quotesError, refetch: refetchQuotes } = useAllQuotes();
   const { data: profiles = [], isError: profilesError, refetch: refetchProfiles } = useAllProfiles();
-  const { lists, activeList, alerts, addTicker, removeTicker, isInWatchlist } = useWatchlist();
+  const { lists, activeList, alerts, addTicker, removeTicker, isInWatchlist } = useWatchlistLists();
   const { user } = useSupabase();
   const { openGate } = useAuthGate();
 

@@ -96,6 +96,22 @@ export interface EarningsInsight {
   source: EarningsInsightSource;
 }
 
+/** A company as a list shows it; null for whatever could not be read. */
+export interface StockSnapshot {
+  profile: StockProfile | null;
+  quote: StockQuote | null;
+  /** Set when nobody could be asked, so a null profile does not mean the company does not exist. */
+  unavailable?: true;
+}
+
+/**
+ * The answer to "is there such a company?": `missing` only when the source
+ * said so, `unavailable` when it failed or its answer was not clear.
+ */
+export type StockLookup<T> =
+  | { status: "found"; data: T }
+  | { status: "missing" | "unavailable"; data: null };
+
 export interface MarketIndexQuote {
   symbol: string;
   label: string;

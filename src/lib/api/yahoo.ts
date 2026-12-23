@@ -26,6 +26,7 @@ import type {
   MarketIndexQuote,
   EarningsHistoryPoint,
   EarningsInsight,
+  StockLookup,
 } from "@/types/stock";
 import type { CompanyFinancials } from "@/types/financials";
 import { NEWS_ASSETS, type NewsItem } from "@/lib/market-news";
@@ -219,7 +220,22 @@ function hasValue<T>(value: T | null | undefined): value is T {
   return isCacheablePayload(value);
 }
 
+/**
+ * Yahoo's own words for a symbol it does not know. Nothing else counts: a
+ * throttle, a timeout, a 404 page or a payload that fails validation says
+ * nothing about whether the company exists.
+ */
+function saysSymbolIsUnknown(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("Quote not found for symbol:");
+}
+
+/** The value, or null for whatever reason: for callers that only show it. */
 async function resolveWithSWR<T>(options: SwrResourceOptions<T>): Promise<T | null> {
+  return (await lookupWithSWR(options)).data;
+}
+
+/** The value, or why there is none: for callers that decide something on it. */
+async function lookupWithSWR<T>(options: SwrResourceOptions<T>): Promise<StockLookup<T>> {
   const normalizedTicker = options.ticker.toUpperCase();
   const isUsable = options.isUsable ?? ((value: T | null): value is T => hasValue(value));
 
@@ -230,34 +246,35 @@ async function resolveWithSWR<T>(options: SwrResourceOptions<T>): Promise<T | nu
     options.staleWhileRevalidateMs
   );
 
-  const refresh = async (): Promise<T | null> =>
+  const refresh = async (): Promise<StockLookup<T>> =>
     withSingleFlight(`${normalizedTicker}:${options.cacheKey}:refresh`, async () => {
       try {
         const fresh = await options.fetchFresh();
         if (isUsable(fresh)) {
           await setCachedData(normalizedTicker, options.cacheKey, fresh);
-          return fresh;
+          return { status: "found", data: fresh };
         }
-        return null;
+        // An empty answer is not a "no".
+        return { status: "unavailable", data: null };
       } catch (error) {
         options.onRefreshError?.(error);
-        return null;
+        return { status: saysSymbolIsUnknown(error) ? "missing" : "unavailable", data: null };
       }
     });
 
   if (cached.status === "fresh" && isUsable(cached.data)) {
-    return cached.data;
+    return { status: "found", data: cached.data };
   }
 
   if (cached.status === "stale" && isUsable(cached.data)) {
     void refresh();
-    return cached.data;
+    return { status: "found", data: cached.data };
   }
 
   const fresh = await refresh();
-  if (isUsable(fresh)) return fresh;
+  if (fresh.status === "found") return fresh;
 
-  return isUsable(cached.data) ? cached.data : null;
+  return isUsable(cached.data) ? { status: "found", data: cached.data } : fresh;
 }
 
 // ─────────────────────────────────────────────────────────
@@ -359,9 +376,14 @@ async function fetchAllFinancialTimeSeries(
  * @returns StockProfile or null if ticker not found
  */
 export async function getProfile(ticker: string): Promise<StockProfile | null> {
+  return (await lookupProfile(ticker)).data;
+}
+
+/** `getProfile`, telling a company that does not exist from a failed read. */
+export async function lookupProfile(ticker: string): Promise<StockLookup<StockProfile>> {
   const key = ticker.toUpperCase();
 
-  const raw = await resolveWithSWR<YahooQuoteSummaryResult>({
+  const raw = await lookupWithSWR<YahooQuoteSummaryResult>({
     ticker: key,
     cacheKey: "profile",
     ttlMs: TTL.PROFILE,
@@ -372,7 +394,7 @@ export async function getProfile(ticker: string): Promise<StockProfile | null> {
     },
   });
 
-  return raw ? mapToStockProfile(key, raw) : null;
+  return raw.status === "found" ? { status: "found", data: mapToStockProfile(key, raw.data) } : raw;
 }
 
 /**
@@ -383,9 +405,14 @@ export async function getProfile(ticker: string): Promise<StockProfile | null> {
  * @returns StockQuote or null if not found
  */
 export async function getPrice(ticker: string): Promise<StockQuote | null> {
+  return (await lookupPrice(ticker)).data;
+}
+
+/** `getPrice`, telling a company that does not exist from a failed read. */
+export async function lookupPrice(ticker: string): Promise<StockLookup<StockQuote>> {
   const key = ticker.toUpperCase();
 
-  const raw = await resolveWithSWR<YahooQuoteSummaryResult>({
+  const raw = await lookupWithSWR<YahooQuoteSummaryResult>({
     ticker: key,
     cacheKey: "quote",
     ttlMs: TTL.QUOTE,
@@ -396,7 +423,7 @@ export async function getPrice(ticker: string): Promise<StockQuote | null> {
     },
   });
 
-  return raw ? mapToStockQuote(key, raw) : null;
+  return raw.status === "found" ? { status: "found", data: mapToStockQuote(key, raw.data) } : raw;
 }
 
 /**
