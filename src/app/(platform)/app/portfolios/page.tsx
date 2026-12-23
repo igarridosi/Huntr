@@ -4,7 +4,6 @@ import { useState, useMemo, useCallback, useContext, useRef, useEffect } from "r
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
-  BriefcaseBusiness,
   Plus,
   Trash2,
   Pencil,
@@ -66,6 +65,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { PortfolioIcon } from "@/components/ui/portfolio-icon";
 import { TickerLogo } from "@/components/ui/ticker-logo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FeedbackToast, type FeedbackToastVariant } from "@/components/ui/feedback-toast";
@@ -2529,7 +2529,7 @@ function PortfolioSelector({
           "hover:border-sunset-orange/40 transition-colors"
         )}
       >
-        <BriefcaseBusiness className="w-4 h-4 text-sunset-orange" />
+        <PortfolioIcon className="w-4 h-4 text-sunset-orange" />
         <span className="max-w-[160px] truncate">{active?.name ?? "My Portfolio"}</span>
         <Badge variant="secondary" className="text-[10px] font-mono">{active?.positions.length ?? 0}</Badge>
         <ChevronDown className={cn("w-3.5 h-3.5 text-mist transition-transform", open && "rotate-180")} />
@@ -2704,7 +2704,7 @@ function PortfolioLockedState() {
     <div className="space-y-4 sm:space-y-6 w-full">
       <div className="flex items-center gap-3">
         <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-sunset-orange/10 border border-sunset-orange/15">
-          <BriefcaseBusiness className="w-5 h-5 text-sunset-orange" />
+          <PortfolioIcon className="w-5 h-5 text-sunset-orange" />
         </div>
         <div>
           <h1 className="text-xl font-bold tracking-tight text-snow-peak">Portfolio Tracker</h1>
@@ -3154,7 +3154,7 @@ export default function PortfoliosPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-sunset-orange/10 border border-sunset-orange/15">
-            <BriefcaseBusiness className="w-5 h-5 text-sunset-orange" />
+            <PortfolioIcon className="w-5 h-5 text-sunset-orange" />
           </div>
           <div>
             <h1 className="text-xl font-bold tracking-tight text-snow-peak">Portfolio Tracker</h1>

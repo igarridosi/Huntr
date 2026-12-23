@@ -1,11 +1,11 @@
 import {
-  BriefcaseBusiness,
   TrendingUp,
   PieChart,
   BarChart3,
   Layers,
   Target,
 } from "lucide-react";
+import { PortfolioIcon } from "@/components/ui/portfolio-icon";
 import { TickerLogo } from "@/components/ui/ticker-logo";
 import { dailyReturns, pinTotalReturn, toPrices } from "@/components/landing/market-series";
 
@@ -126,7 +126,7 @@ export function PortfoliosShowcase() {
     <section className="relative mx-auto max-w-6xl px-6 py-16">
       <div className="mb-8 flex items-center gap-3">
         <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-sunset-orange/30 bg-sunset-orange/12 text-sunset-orange">
-          <BriefcaseBusiness className="h-5 w-5" />
+          <PortfolioIcon className="h-5 w-5" />
         </span>
         <div>
           <h2 className="text-3xl font-bold tracking-tight text-snow-peak sm:text-4xl">

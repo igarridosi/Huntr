@@ -1,14 +1,13 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import {
   Radar,
   Calculator,
   ChartColumnStacked,
   LineChart,
   CalendarClock,
-  BriefcaseBusiness,
   RefreshCcw,
-  type LucideIcon,
 } from "lucide-react";
+import { PortfolioIcon } from "@/components/ui/portfolio-icon";
 import { TickerLogo } from "@/components/ui/ticker-logo";
 
 /*
@@ -172,7 +171,7 @@ function PortfolioVisual() {
 }
 
 type Feature = {
-  icon: LucideIcon;
+  icon: ComponentType<{ className?: string }>;
   title: string;
   description: string;
   visual?: ReactNode;
@@ -225,7 +224,7 @@ const features: Feature[] = [
     span: "md:col-span-3 lg:col-span-2",
   },
   {
-    icon: BriefcaseBusiness,
+    icon: PortfolioIcon,
     title: "Portfolios",
     description:
       "Track positions, P&L, sector allocation, and top holdings with a simple interface built for daily decision speed.",
