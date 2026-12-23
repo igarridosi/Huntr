@@ -33,7 +33,7 @@ import {
   fetchScreenerMetrics,
 } from "@/app/actions/stock";
 import type { HuntingGroundMetrics, ScreenerMetrics } from "@/lib/api/cache";
-import type { FearGreedPoint } from "@/lib/fear-greed";
+import type { FearGreedComponent, FearGreedPoint, FearGreedReading } from "@/lib/fear-greed";
 import type { InsiderSignal } from "@/lib/insiders/signal";
 import type { NewsItem } from "@/lib/market-news";
 import { fetchSECFundamentals } from "@/app/actions/stock";
@@ -146,7 +146,12 @@ export function useMarketNews(symbols: string[], enabled: boolean = true) {
 
 /** Huntr's Fear & Greed index, the last ~270 trading days (computed and cached hourly on the server). */
 export function useFearGreed() {
-  return useQuery<{ computedAt: string | null; points: FearGreedPoint[] }>({
+  return useQuery<{
+    computedAt: string | null;
+    points: FearGreedPoint[];
+    /** Absent from a payload cached before the readings were served. */
+    readings?: Partial<Record<FearGreedComponent, FearGreedReading>>;
+  }>({
     queryKey: QUERY_KEYS.FEAR_GREED,
     queryFn: async () => {
       const res = await fetch("/api/market/fear-greed");

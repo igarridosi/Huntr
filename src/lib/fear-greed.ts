@@ -40,6 +40,15 @@ export interface FearGreedPoint {
   components: Partial<Record<FearGreedComponent, number>>;
 }
 
+/**
+ * What a signal read on one day, before it was scored: a level against its
+ * average (momentum, volatility), or two 20-day returns raced against each
+ * other (junk bonds, safe havens, breadth). Fractions throughout.
+ */
+export type FearGreedReading =
+  | { kind: "level"; value: number; average: number }
+  | { kind: "race"; lead: number; lag: number };
+
 export type FearGreedZone = "extreme-fear" | "fear" | "neutral" | "greed" | "extreme-greed";
 
 export const FEAR_GREED_ZONES: ReadonlyArray<{ zone: FearGreedZone; label: string; from: number; to: number }> = [
@@ -109,18 +118,50 @@ export function percentileAt(values: Array<number | null>, at: number, window = 
   return ((below + (equal - 1) / 2) / Math.max(1, seen - 1)) * 100;
 }
 
-/** The index for every S&P 500 trading day that has at least three signals. */
-export function computeFearGreed(history: Partial<Record<FearGreedSymbol, Closes>>): FearGreedPoint[] {
+type History = Partial<Record<FearGreedSymbol, Closes>>;
+
+/** The S&P 500's trading days, and every input's close on each of them. */
+function aligned(history: History) {
   const master = (history["^GSPC"] ?? [])
     .filter((p) => p.close > 0)
     .map((p) => p.date)
     .sort();
-  if (master.length === 0) return [];
-
   const c = Object.fromEntries(FEAR_GREED_SYMBOLS.map((s) => [s, align(master, history[s])])) as Record<
     FearGreedSymbol,
     Array<number | null>
   >;
+  return { master, c };
+}
+
+/** Each signal's inputs on `date` (the last trading day by default), for the reader to see what was scored. */
+export function readingsOn(history: History, date?: string): Partial<Record<FearGreedComponent, FearGreedReading>> {
+  const { master, c } = aligned(history);
+  const t = date ? master.lastIndexOf(date) : master.length - 1;
+  if (t < 0) return {};
+  const level = (values: Array<number | null>, length: number): FearGreedReading | undefined => {
+    const average = movingAverage(values, t, length);
+    const value = values[t];
+    return average && value != null ? { kind: "level", value, average } : undefined;
+  };
+  const race = (a: Array<number | null>, b: Array<number | null>): FearGreedReading | undefined => {
+    const lead = pastReturn(a, t, RETURN_DAYS);
+    const lag = pastReturn(b, t, RETURN_DAYS);
+    return lead != null && lag != null ? { kind: "race", lead, lag } : undefined;
+  };
+  const all: Record<FearGreedComponent, FearGreedReading | undefined> = {
+    momentum: level(c["^GSPC"], MOMENTUM_AVERAGE),
+    volatility: level(c["^VIX"], VIX_AVERAGE),
+    junk: race(c.HYG, c.IEF),
+    safeHaven: race(c.SPY, c.TLT),
+    breadth: race(c.RSP, c.SPY),
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, r]) => r)) as Partial<Record<FearGreedComponent, FearGreedReading>>;
+}
+
+/** The index for every S&P 500 trading day that has at least three signals. */
+export function computeFearGreed(history: History): FearGreedPoint[] {
+  const { master, c } = aligned(history);
+  if (master.length === 0) return [];
 
   const raw: Record<FearGreedComponent, Array<number | null>> = {
     momentum: master.map((_, t) => {
@@ -185,4 +226,44 @@ export function extremesOf(points: FearGreedPoint[]): { high: FearGreedPoint; lo
     if (p.value < low.value) low = p;
   }
   return { high, low };
+}
+
+const signedPct = (f: number) => `${f < 0 ? "−" : "+"}${Math.abs(f * 100).toFixed(1)}%`;
+const gapPct = (f: number) => `${Math.abs(f * 100).toFixed(Math.abs(f) < 0.1 ? 1 : 0)}%`;
+
+/** The two sides of each race, as the reader knows them. */
+const RACE_NAMES: Record<"junk" | "safeHaven" | "breadth", { lead: string; lag: string; subject: string; plural: boolean }> = {
+  junk: { lead: "high-yield bonds", lag: "Treasuries", subject: "junk", plural: false },
+  safeHaven: { lead: "stocks", lag: "long bonds", subject: "stocks", plural: true },
+  breadth: { lead: "the average stock", lag: "the S&P 500", subject: "the average stock", plural: false },
+};
+
+/** A score in words: the year's extremes named, otherwise its zone. */
+function scoreWords(score: number): string {
+  if (score <= 5) return "about its most fearful reading of the year";
+  if (score >= 95) return "about its greediest reading of the year";
+  return zoneOf(score).label.toLowerCase();
+}
+
+/**
+ * What a signal read today, in one line under its explanation: the inputs,
+ * then the score they earned. "VIX at 31.4, 48% above its 50-day average.
+ * 1 of 100: about its most fearful reading of the year."
+ */
+export function describeReading(key: FearGreedComponent, reading: FearGreedReading, score: number | undefined): string {
+  let what: string;
+  if (reading.kind === "level") {
+    const gap = reading.value / reading.average - 1;
+    const name = key === "volatility" ? "VIX" : "S&P 500";
+    const days = key === "volatility" ? VIX_AVERAGE : MOMENTUM_AVERAGE;
+    const level = reading.value.toLocaleString("en-US", { maximumFractionDigits: key === "volatility" ? 1 : 0, minimumFractionDigits: key === "volatility" ? 1 : 0 });
+    const where = Math.abs(gap) < 0.0005 ? `at its ${days}-day average` : `${gapPct(gap)} ${gap > 0 ? "above" : "below"} its ${days}-day average`;
+    what = `${name} at ${level}, ${where}.`;
+  } else {
+    const names = RACE_NAMES[key as keyof typeof RACE_NAMES];
+    const spread = reading.lead - reading.lag;
+    const result = Math.abs(spread) < 0.0005 ? "even" : `${names.subject} ${spread > 0 ? "lead" : "trail"}${names.plural ? "" : "s"} by ${Math.abs(spread * 100).toFixed(1)} points`;
+    what = `Over 20 days, ${names.lead} ${signedPct(reading.lead)} and ${names.lag} ${signedPct(reading.lag)}: ${result}.`;
+  }
+  return score == null ? what : `${what} ${score} of 100: ${scoreWords(score)}.`;
 }

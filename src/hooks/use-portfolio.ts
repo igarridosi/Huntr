@@ -48,6 +48,8 @@ function normalizePortfolio(portfolio: Portfolio): Portfolio {
     realized_gain_loss: Number.isFinite(portfolio.realized_gain_loss)
       ? portfolio.realized_gain_loss
       : 0,
+    cash: Number.isFinite(portfolio.cash) && (portfolio.cash ?? 0) >= 0 ? portfolio.cash : 0,
+    show_cash: portfolio.show_cash === true,
   };
 }
 
@@ -378,6 +380,27 @@ export function usePortfolio() {
         ...s,
         portfolios: s.portfolios.filter((p) => p.id !== id),
         activePortfolioId: s.activePortfolioId === id ? "default" : s.activePortfolioId,
+      }));
+    },
+    [updateStore]
+  );
+
+  /** Cash beside the positions: an amount, and whether the page shows it. */
+  const setCash = useCallback(
+    (patch: { cash?: number; show_cash?: boolean }) => {
+      const cash =
+        patch.cash === undefined ? undefined : Number.isFinite(patch.cash) ? Math.max(0, patch.cash) : 0;
+      updateStore((s) => ({
+        ...s,
+        portfolios: s.portfolios.map((p) =>
+          p.id === s.activePortfolioId
+            ? {
+                ...p,
+                ...(cash !== undefined ? { cash } : {}),
+                ...(patch.show_cash !== undefined ? { show_cash: patch.show_cash } : {}),
+              }
+            : p
+        ),
       }));
     },
     [updateStore]
@@ -956,6 +979,9 @@ export function usePortfolio() {
     createPortfolio,
     renamePortfolio,
     deletePortfolio,
+    cash: activePortfolio?.cash ?? 0,
+    showCash: activePortfolio?.show_cash === true,
+    setCash,
 
     // Position CRUD
     addPosition,

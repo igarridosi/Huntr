@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeFearGreed, extremesOf, percentileAt, pointsIn, zoneOf, type FearGreedSymbol } from "../fear-greed";
+import { computeFearGreed, describeReading, extremesOf, percentileAt, pointsIn, readingsOn, zoneOf, type FearGreedSymbol } from "../fear-greed";
 
 /** `days` trading days from 2025-01-01, weekends skipped. */
 function tradingDays(days: number, start = "2025-01-01"): string[] {
@@ -106,5 +106,60 @@ describe("ranges and zones", () => {
     expect(zoneOf(12).label).toBe("Extreme fear");
     expect(zoneOf(50).label).toBe("Neutral");
     expect(zoneOf(100).label).toBe("Extreme greed");
+  });
+});
+
+describe("readingsOn", () => {
+  it("reads each signal's inputs on the last day, the same ones it was scored on", () => {
+    const dates = tradingDays(400);
+    const history = market(dates, 380, -1);
+    const r = readingsOn(history);
+    const vix = history["^VIX"]!;
+    const last = vix.at(-1)!.close;
+    const avg = vix.slice(-50).reduce((a, p) => a + p.close, 0) / 50;
+    expect(r.volatility).toEqual({ kind: "level", value: last, average: expect.closeTo(avg, 6) });
+    const ret = (s: Array<{ close: number }>) => s.at(-1)!.close / s.at(-21)!.close - 1;
+    expect(r.junk).toEqual({ kind: "race", lead: expect.closeTo(ret(history.HYG!), 9), lag: expect.closeTo(ret(history.IEF!), 9) });
+    expect(Object.keys(r).sort()).toEqual(["breadth", "junk", "momentum", "safeHaven", "volatility"]);
+  });
+
+  it("reads a given day, and nothing for a day the S&P 500 did not trade", () => {
+    const dates = tradingDays(400);
+    const history = market(dates, 380, 1);
+    expect(readingsOn(history, dates[300]).volatility).toMatchObject({ value: history["^VIX"]![300].close });
+    expect(readingsOn(history, "2020-01-01")).toEqual({});
+  });
+});
+
+describe("describeReading", () => {
+  it("says where the VIX sits against its average, then what that scored", () => {
+    expect(describeReading("volatility", { kind: "level", value: 31.42, average: 21.2 }, 1)).toBe(
+      "VIX at 31.4, 48% above its 50-day average. 1 of 100: about its most fearful reading of the year."
+    );
+  });
+
+  it("says how far the S&P 500 is from its average, with small gaps to a tenth", () => {
+    expect(describeReading("momentum", { kind: "level", value: 6812.3, average: 6980 }, 30)).toBe(
+      "S&P 500 at 6,812, 2.4% below its 125-day average. 30 of 100: fear."
+    );
+  });
+
+  it("names both sides of a race and who leads it", () => {
+    expect(describeReading("junk", { kind: "race", lead: -0.012, lag: 0.008 }, 0)).toBe(
+      "Over 20 days, high-yield bonds −1.2% and Treasuries +0.8%: junk trails by 2.0 points. 0 of 100: about its most fearful reading of the year."
+    );
+    expect(describeReading("breadth", { kind: "race", lead: -0.01, lag: -0.041 }, 99)).toBe(
+      "Over 20 days, the average stock −1.0% and the S&P 500 −4.1%: the average stock leads by 3.1 points. 99 of 100: about its greediest reading of the year."
+    );
+  });
+
+  it("agrees the verb with a plural side", () => {
+    expect(describeReading("safeHaven", { kind: "race", lead: -0.056, lag: 0.051 }, 0)).toContain("stocks trail by 10.7 points");
+  });
+
+  it("leaves the score out when the signal has none today", () => {
+    expect(describeReading("safeHaven", { kind: "race", lead: 0.02, lag: 0.02 }, undefined)).toBe(
+      "Over 20 days, stocks +2.0% and long bonds +2.0%: even."
+    );
   });
 });

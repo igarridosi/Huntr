@@ -9,10 +9,18 @@
 import "server-only";
 import { getBatchDailyHistory } from "@/lib/api/yahoo";
 import { getCachedData, setCachedData, withSingleFlight } from "@/lib/api/cache";
-import { computeFearGreed, FEAR_GREED_SYMBOLS, type FearGreedPoint } from "@/lib/fear-greed";
+import {
+  computeFearGreed,
+  FEAR_GREED_SYMBOLS,
+  readingsOn,
+  type FearGreedComponent,
+  type FearGreedPoint,
+  type FearGreedReading,
+} from "@/lib/fear-greed";
 
 const CACHE_TICKER = "MARKET-FEAR-GREED";
-const CACHE_KEY = "fear-greed-v1";
+// v2: the payload carries the latest day's readings.
+const CACHE_KEY = "fear-greed-v2";
 const TTL_MS = 60 * 60 * 1000;
 /** Enough for the year so far, from any day of the year. */
 const KEEP_DAYS = 270;
@@ -20,6 +28,8 @@ const KEEP_DAYS = 270;
 export interface FearGreedPayload {
   computedAt: string;
   points: FearGreedPoint[];
+  /** What each signal read on the last point's day, before it was scored. */
+  readings: Partial<Record<FearGreedComponent, FearGreedReading>>;
 }
 
 export async function getFearGreed(): Promise<FearGreedPayload | null> {
@@ -32,7 +42,11 @@ export async function getFearGreed(): Promise<FearGreedPayload | null> {
     const history = await getBatchDailyHistory([...FEAR_GREED_SYMBOLS], "ALL");
     const points = computeFearGreed(history).slice(-KEEP_DAYS);
     if (points.length === 0) return null;
-    const payload: FearGreedPayload = { computedAt: new Date().toISOString(), points };
+    const payload: FearGreedPayload = {
+      computedAt: new Date().toISOString(),
+      points,
+      readings: readingsOn(history, points.at(-1)!.date),
+    };
     await setCachedData(CACHE_TICKER, CACHE_KEY, payload);
     return payload;
   });

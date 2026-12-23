@@ -24,8 +24,11 @@ function Skeleton({
 }: React.HTMLAttributes<HTMLDivElement> & {
   shape?: "rect" | "line" | "circle" | "badge";
 }) {
+  // `data-skeleton` lets a page opt into one shared shimmer (`.skeleton-wave`
+  // in globals.css) in place of each block's own pulse.
   return (
     <div
+      data-skeleton=""
       className={cn(
         "animate-pulse bg-wolf-border/50",
         shape === "rect"   && "rounded-lg",
