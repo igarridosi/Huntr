@@ -73,6 +73,7 @@ import { TickerLogo } from "@/components/ui/ticker-logo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FeedbackToast, type FeedbackToastVariant } from "@/components/ui/feedback-toast";
 import { DipFinderPanel } from "@/components/dip-finder/dip-finder-panel";
+import { ImportDialog } from "@/components/portfolio/import-dialog";
 import { PortfolioCorrelation } from "@/components/portfolio/portfolio-correlation";
 import { PriceGhost } from "@/components/stock/price-ghost";
 import { SectionTitle } from "@/components/portfolio/section-title";
@@ -82,11 +83,9 @@ import { useBatchDailyHistory, useBatchPeriodPerformance, useSearch } from "@/ho
 import { formatCurrency, formatPercent, cn, enterDelay } from "@/lib/utils";
 import { useChartColors } from "@/hooks/use-chart-colors";
 import { useSupabase } from "@/providers/supabase-provider";
-import { MarketDataUnavailableError } from "@/lib/stock-snapshots";
 import { ROUTES } from "@/lib/constants";
 import type {
   EnrichedPosition,
-  PortfolioImportResult,
   PortfolioSummary,
   PortfolioTransaction,
 } from "@/types/portfolio";
@@ -480,195 +479,6 @@ function EditPositionDialog({
             </div>
           </form>
         )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ═══════════════════════════════════════════════════════
-// IMPORT CSV DIALOG
-// ═══════════════════════════════════════════════════════
-
-function ImportCsvDialog({
-  open,
-  onOpenChange,
-  onImportFile,
-  onNotify,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onImportFile: (file: File) => Promise<PortfolioImportResult>;
-  onNotify: (payload: {
-    title: string;
-    message?: string;
-    variant: FeedbackToastVariant;
-  }) => void;
-}) {
-  const [isDragActive, setIsDragActive] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleFile = useCallback(
-    async (file: File) => {
-      if (!file.name.toLowerCase().endsWith(".csv")) {
-        onNotify({
-          title: "Import failed",
-          message: "Please upload a .csv file.",
-          variant: "error",
-        });
-        onOpenChange(false);
-        return;
-      }
-      setIsImporting(true);
-      try {
-        const result = await onImportFile(file);
-
-        if (result.mode === "unknown-format") {
-          onNotify({
-            title: "Unsupported CSV structure",
-            message: "Use Huntr export format or Trading 212 transaction export.",
-            variant: "error",
-          });
-          return;
-        }
-
-        if (result.importedCount === 0) {
-          const suffix = result.skippedUnknownTickers.length
-            ? ` Unknown tickers: ${result.skippedUnknownTickers.join(", ")}.`
-            : "";
-          onNotify({
-            title: "No positions imported",
-            message: `No valid rows were found.${suffix}`,
-            variant: "warning",
-          });
-          return;
-        }
-
-        const skippedUnknownMessage = result.skippedUnknownTickers.length
-          ? ` Not found in Huntr: ${result.skippedUnknownTickers.join(", ")}.`
-          : "";
-
-        onNotify({
-          title: "CSV imported correctly",
-          message: `${result.importedCount} positions imported.${skippedUnknownMessage}`,
-          variant: result.skippedUnknownTickers.length ? "warning" : "success",
-        });
-      } catch (error) {
-        onNotify({
-          title: "Import failed",
-          message:
-            error instanceof MarketDataUnavailableError
-              ? "Market data is unavailable right now, so nothing was changed. Please try again in a few minutes."
-              : "Please verify the CSV format and try again.",
-          variant: "error",
-        });
-      } finally {
-        setIsImporting(false);
-        onOpenChange(false);
-      }
-    },
-    [onImportFile, onNotify, onOpenChange]
-  );
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        onOpenChange(nextOpen);
-        if (!nextOpen) {
-          setIsDragActive(false);
-          setIsImporting(false);
-        }
-      }}
-    >
-      <DialogContent className="max-w-2xl p-0 overflow-hidden">
-        <DialogHeader className="px-5 py-4 border-b border-wolf-border/40">
-          <DialogTitle className="text-base">Import Portfolio CSV</DialogTitle>
-          <DialogDescription className="text-xs">
-            Drag and drop your file or select it manually.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="p-5 space-y-4">
-          <Input
-            ref={inputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            aria-label="Select CSV file to import"
-            title="Select CSV file to import"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              await handleFile(file);
-              e.target.value = "";
-            }}
-          />
-
-          <div
-            className={cn(
-              "rounded-xl border-2 border-dashed p-8 text-center transition-colors",
-              isDragActive
-                ? "border-sunset-orange bg-sunset-orange/10"
-                : "border-wolf-border/60 bg-snow-peak/[0.03]"
-            )}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragActive(true);
-            }}
-            onDragLeave={(e) => {
-              e.preventDefault();
-              setIsDragActive(false);
-            }}
-            onDrop={async (e) => {
-              e.preventDefault();
-              setIsDragActive(false);
-              const file = e.dataTransfer.files?.[0];
-              if (!file) return;
-              await handleFile(file);
-            }}
-          >
-            <Upload className="w-7 h-7 text-sunset-orange mx-auto mb-3" />
-            <p className="text-sm font-semibold text-snow-peak">Drop your CSV here</p>
-            <p className="text-xs text-mist mt-1">or click to browse files</p>
-            <Button
-              type="button"
-              variant="ghost"
-              className="mt-3"
-              onClick={() => inputRef.current?.click()}
-              disabled={isImporting}
-            >
-              {isImporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              Select CSV
-            </Button>
-          </div>
-
-          <div className="rounded-lg ring-1 ring-inset ring-wolf-border/40 bg-snow-peak/[0.04] p-4 space-y-2">
-            <p className="text-xs font-semibold text-snow-peak">Supported CSV structures</p>
-            <p className="text-[11px] text-mist">
-              1. Huntr export format: <span className="font-mono">Ticker,Shares,Avg Cost,Added At,Notes</span>
-            </p>
-            <p className="text-[11px] text-mist">
-              2. Broker transactions format: 
-            </p>
-            <p className="text-[11px] text-mist">
-              Action,Time,ISIN,Ticker,Name,ID,No. of shares,Price / share
-            </p>
-            <p className="font-mono text-[11px] text-mist">
-              Buy,2024-03-05 14:20:00,US67066G1040,NVDA,NVIDIA Corporation,TXN-0008,10,822.10
-              Sell,2024-03-10 11:05:00,NL0010273215,ASML,ASML Holding N.V.,TXN-0009,2,910.00
-              Buy,2024-03-15 15:45:00,US88160R1014,TSLA,Tesla Inc.,TXN-0010,25,175.30
-            </p>
-            <p className="text-[11px] text-sunset-orange">
-              Trading 212 users: no changes needed, your exported CSV is already compatible.
-            </p>
-          </div>
-          <div className="flex justify-end">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
       </DialogContent>
     </Dialog>
   );
@@ -4157,9 +3967,11 @@ export default function PortfoliosPage() {
         onRemove={portfolio.removePosition}
       />
 
-      <ImportCsvDialog
+      <ImportDialog
         open={isImportDialogOpen}
         onOpenChange={setIsImportDialogOpen}
+        positions={portfolio.activePortfolio?.positions ?? []}
+        onImportPositions={portfolio.importPositions}
         onImportFile={handleImportFile}
         onNotify={pushToast}
       />
