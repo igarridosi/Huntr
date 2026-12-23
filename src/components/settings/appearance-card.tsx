@@ -48,7 +48,7 @@ export function AppearanceCard() {
     window.dispatchEvent(new Event(START_PAGE_EVENT));
   }, []);
 
-  const startLabel = START_PAGES.find((p) => p.value === startPage)?.label ?? "Dashboard";
+  const startLabel = START_PAGES.find((p) => p.value === startPage)?.label ?? "Insights";
 
   return (
     <SettingsSection

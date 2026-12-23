@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Lightbulb, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import {
   useAllQuotes,
   useAllProfiles,
@@ -23,6 +23,7 @@ import {
   type BreakoutMode,
   type PerformanceWindow,
 } from "@/components/insights/opportunity-radar";
+import { InsightsHeader } from "@/components/insights/insights-header";
 import { MarketNews } from "@/components/insights/market-news-row";
 import type { SymbolInfo } from "@/components/insights/news-preview";
 import { useNewsLayout } from "@/components/insights/use-news-layout";
@@ -362,21 +363,7 @@ export default function InsightsPage() {
     // suppressHydrationWarning: browser extensions (e.g. Honey/BIS) inject
     // attributes like `bis_skin_checked` that don't exist server-side.
     <div className="space-y-6 w-full" suppressHydrationWarning>
-      {/* Tracking is size-specific: the title is large enough that letters read
-          too far apart at 0, so it tightens; the caption sits near 0. */}
-      <div className="flex items-center gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sunset-orange/[0.08] ring-1 ring-inset ring-sunset-orange/20">
-          <Lightbulb className="h-[18px] w-[18px] text-sunset-orange" />
-        </div>
-        <div className="min-w-0">
-          <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-snow-peak">
-            Insights
-          </h1>
-          <p className="mt-0.5 text-[13px] leading-snug text-mist">
-            Market ideas and trending opportunities
-          </p>
-        </div>
-      </div>
+      <InsightsHeader />
 
       {quotesError || profilesError ? (
         <ErrorState

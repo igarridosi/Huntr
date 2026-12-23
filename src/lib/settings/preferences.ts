@@ -33,8 +33,7 @@ export function isOptedOut(cookieValue: string | null | undefined): boolean {
 
 /** Where the product opens after signing in. */
 export const START_PAGES = [
-  { value: "/app", label: "Dashboard" },
-  { value: "/app/insights", label: "Insights" },
+  { value: "/app", label: "Insights" },
   { value: "/app/watchlists", label: "Watchlists" },
   { value: "/app/screener", label: "Screener" },
   { value: "/app/chart-builder", label: "Chart Builder" },
