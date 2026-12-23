@@ -6,6 +6,7 @@ import { STALE_TIMES } from "@/lib/constants";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
 import { findKnownTickers, withSnapshots } from "@/lib/stock-snapshots";
+import { applyImport, type ImportedPosition, type ImportMode } from "@/lib/portfolio/apply-import";
 import type {
   PortfolioStore,
   Portfolio,
@@ -696,6 +697,18 @@ export function usePortfolio() {
     return [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
   }, [activePortfolio]);
 
+  /** Pasted positions, checked and converted already. One write for all of them. */
+  const importPositions = useCallback(
+    (imported: ImportedPosition[], mode: ImportMode) => {
+      const now = new Date().toISOString();
+      updateStore((s) => ({
+        ...s,
+        portfolios: s.portfolios.map((p) => (p.id === activePortfolioId ? applyImport(p, imported, mode, now) : p)),
+      }));
+    },
+    [activePortfolioId, updateStore]
+  );
+
   const importFromCSV = useCallback(
     async (csv: string): Promise<PortfolioImportResult> => {
       const rows = parseCSVRows(csv);
@@ -989,5 +1002,6 @@ export function usePortfolio() {
     // Import/Export
     exportToCSV,
     importFromCSV,
+    importPositions,
   };
 }
