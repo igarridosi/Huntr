@@ -98,8 +98,6 @@ export interface EnrichedPosition extends PortfolioPosition {
 export interface PortfolioSummary {
   total_market_value: number;
   total_cost_basis: number;
-  total_gain_loss: number;
-  total_gain_loss_percent: number;
   total_day_gain_loss: number;
   total_day_gain_loss_percent: number;
   position_count: number;
@@ -112,7 +110,8 @@ export interface PortfolioSummary {
   weighted_beta: number;
   realized_gain_loss: number;
   unrealized_gain_loss: number;
-  total_return_gain_loss: number;
+  /** On the cost of what is held now. There is none for the realised gain, nor for both together. */
+  unrealized_gain_loss_percent: number;
 }
 
 export interface PortfolioImportResult {

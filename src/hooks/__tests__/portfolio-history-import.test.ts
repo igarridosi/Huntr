@@ -40,7 +40,8 @@ it("reads a portfolio saved before histories existed as it always did", () => {
     currency: "USD",
     opening: [],
     noRate: [],
-    summary: { total_market_value: 800, total_cost_basis: 400, realized_gain_loss: 50 },
+    // The 100% is of the 400 still on paper; the 50 realised stay apart.
+    summary: { total_market_value: 800, total_cost_basis: 400, unrealized_gain_loss: 400, unrealized_gain_loss_percent: 1, realized_gain_loss: 50 },
   });
 });
 

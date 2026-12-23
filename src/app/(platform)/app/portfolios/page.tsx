@@ -25,6 +25,7 @@ import {
   Shield,
   DollarSign,
   Activity,
+  HandCoins,
   Target,
   Star,
   Info,
@@ -1553,11 +1554,19 @@ function SummaryKPIs({
       color: "text-sunset-orange",
     },
     {
-      label: "Total Return",
-      value: `${summary.total_return_gain_loss >= 0 ? "+" : ""}${money(summary.total_return_gain_loss, { compact: true })}`,
-      sub: formatPercent(summary.total_gain_loss_percent),
-      icon: summary.total_return_gain_loss >= 0 ? TrendingUp : TrendingDown,
-      color: summary.total_return_gain_loss >= 0 ? "text-bullish" : "text-bearish",
+      // The percentage is on the cost of what is held now, so it only goes
+      // with the gain still on paper. The realised one had another cost.
+      label: "Unrealized",
+      value: `${summary.unrealized_gain_loss >= 0 ? "+" : ""}${money(summary.unrealized_gain_loss, { compact: true })}`,
+      sub: formatPercent(summary.unrealized_gain_loss_percent),
+      icon: summary.unrealized_gain_loss >= 0 ? TrendingUp : TrendingDown,
+      color: glColor(summary.unrealized_gain_loss),
+    },
+    {
+      label: "Realized",
+      value: `${summary.realized_gain_loss >= 0 ? "+" : ""}${money(summary.realized_gain_loss, { compact: true })}`,
+      icon: HandCoins,
+      color: glColor(summary.realized_gain_loss),
     },
     {
       label: "Today",
@@ -1584,11 +1593,11 @@ function SummaryKPIs({
       <div
         className={cn(
           "grid min-w-0 flex-1 grid-cols-2 divide-wolf-border/30 sm:divide-x",
-          showCash ? "sm:grid-cols-5" : "sm:grid-cols-4"
+          showCash ? "sm:grid-cols-3" : "sm:grid-cols-5"
         )}
       >
         {kpis.map((kpi) => (
-          <div key={kpi.label} className="min-w-0 px-4 py-3">
+          <div key={kpi.label} className="min-w-0 px-4 py-3 xl:px-3 2xl:px-4">
             {isLoading ? (
               <KpiSkeleton />
             ) : (
@@ -1851,7 +1860,7 @@ function AllocationBreakdown({
     }));
   }, [sectors]);
 
-  const centerPerf = perfMode === "today" ? summary.total_day_gain_loss_percent : summary.total_gain_loss_percent;
+  const centerPerf = perfMode === "today" ? summary.total_day_gain_loss_percent : summary.unrealized_gain_loss_percent;
 
   const topHoldings = useMemo(() => {
     return [...positions]
@@ -1935,7 +1944,7 @@ function AllocationBreakdown({
                         className="appearance-none rounded-md ring-1 ring-inset ring-wolf-border/50 bg-wolf-black/80 px-2.5 py-1 pr-7 text-sm text-snow-peak xl:px-2 xl:py-0.5 xl:pr-5 xl:text-xs 2xl:px-2.5 2xl:py-1 2xl:pr-7 2xl:text-sm"
                       >
                         <option value="today">Today</option>
-                        <option value="all">All Time</option>
+                        <option value="all">Unrealized</option>
                       </select>
                       <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mist xl:right-1 xl:h-3 xl:w-3 2xl:right-2 2xl:h-3.5 2xl:w-3.5" />
                     </div>

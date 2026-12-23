@@ -247,9 +247,9 @@ function enrichPositions(
 function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
   const total_market_value = positions.reduce((s, p) => s + p.market_value, 0);
   const total_cost_basis = positions.reduce((s, p) => s + p.cost_basis, 0);
-  const total_gain_loss = total_market_value - total_cost_basis;
-  const total_gain_loss_percent =
-    total_cost_basis > 0 ? total_gain_loss / total_cost_basis : 0;
+  const unrealized_gain_loss = total_market_value - total_cost_basis;
+  const unrealized_gain_loss_percent =
+    total_cost_basis > 0 ? unrealized_gain_loss / total_cost_basis : 0;
 
   const total_day_gain_loss = positions.reduce((s, p) => s + p.day_gain_loss, 0);
   const previousTotalValue = total_market_value - total_day_gain_loss;
@@ -279,8 +279,8 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
   return {
     total_market_value,
     total_cost_basis,
-    total_gain_loss,
-    total_gain_loss_percent,
+    unrealized_gain_loss,
+    unrealized_gain_loss_percent,
     total_day_gain_loss,
     total_day_gain_loss_percent,
     position_count: positions.length,
@@ -290,8 +290,6 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
     weighted_dividend_yield,
     weighted_beta,
     realized_gain_loss: 0,
-    unrealized_gain_loss: total_gain_loss,
-    total_return_gain_loss: total_gain_loss,
   };
 }
 
@@ -728,12 +726,7 @@ export function usePortfolio() {
       (sum, tx) => sum + (convert(tx.realized_gain_loss, tx.realized_currency ?? "USD", tx.executed_at.slice(0, 10)) ?? 0),
       convert(activePortfolio?.realized_gain_loss ?? 0, "USD", today) ?? 0
     );
-    return {
-      ...base,
-      realized_gain_loss: realized,
-      unrealized_gain_loss: base.total_gain_loss,
-      total_return_gain_loss: realized + base.total_gain_loss,
-    };
+    return { ...base, realized_gain_loss: realized };
   }, [activePortfolio?.realized_gain_loss, convert, positions, realizedSales, today]);
 
   // ── Import / Export ──
