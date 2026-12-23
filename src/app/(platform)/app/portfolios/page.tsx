@@ -80,7 +80,7 @@ import { SectionTitle } from "@/components/portfolio/section-title";
 import { usePortfolio } from "@/hooks/use-portfolio";
 import { MoneyCurrency, useMoney } from "@/components/portfolio/money";
 import { useCloses } from "@/hooks/use-closes";
-import { currentHoldings, myReturn, tickersSince, unexplainedShares, type EvolutionPoint } from "@/lib/portfolio/evolution";
+import { currentHoldings, myReturn, NO_EVOLUTION, tickersSince, unexplainedShares, type EvolutionPoint } from "@/lib/portfolio/evolution";
 import { converter, formatQuote, fxSymbols, type Convert } from "@/lib/portfolio/prices";
 import { smallTradeTickers } from "@/lib/portfolio/small-trades";
 import { sectorGroups } from "@/lib/portfolio/sectors";
@@ -606,10 +606,13 @@ function PortfolioEvolutionChart({
   const isError = pricesQuery.isError || ratesQuery.isError;
 
   const { points: chartData, gain, missing, stale, noRate } = useMemo(() => {
+    // Prices without their exchange rates, or the other way round, are not half
+    // an answer: nothing is said until both are here.
+    if (isLoading || isError) return NO_EVOLUTION;
     const prices = { ...pricesQuery.data, ...ratesQuery.data };
     const input = { prices, benchmark: BENCHMARK, convert: converter(currency, prices), from };
     return mode === "return" ? myReturn(transactionHistory, opening, input) : currentHoldings(positions, input);
-  }, [currency, from, mode, opening, positions, pricesQuery.data, ratesQuery.data, transactionHistory]);
+  }, [currency, from, isError, isLoading, mode, opening, positions, pricesQuery.data, ratesQuery.data, transactionHistory]);
   const money = useMoney();
   // Operations of a company without a ticker go under its ISIN: its name says more.
   const names = useMemo(

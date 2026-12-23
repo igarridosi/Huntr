@@ -49,7 +49,8 @@ type Line = Array<{ isoDate: string; portfolioPct: number }>;
 
 const EPSILON = 1e-9;
 const STALE_DAYS = 7;
-const nothing = (): Evolution => ({ points: [], gain: null, missing: [], stale: [], noRate: [] });
+/** Nothing to draw and nothing to say. */
+export const NO_EVOLUTION: Evolution = { points: [], gain: null, missing: [], stale: [], noRate: [] };
 const daysBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000;
 
 function closesByDate(rows: Closes | undefined): Map<string, number> {
@@ -113,7 +114,7 @@ export function currentHoldings(positions: readonly Holding[], input: EvolutionI
     const ticker = p.ticker.toUpperCase();
     if (p.shares > 0) shares.set(ticker, (shares.get(ticker) ?? 0) + p.shares);
   }
-  if (shares.size === 0) return nothing();
+  if (shares.size === 0) return NO_EVOLUTION;
 
   const { closes, missing } = readHistory(shares.keys(), prices);
   const days = tradingDays([...closes.values(), closesByDate(prices[benchmark]?.closes)]);
@@ -210,13 +211,32 @@ export function myReturn(
   input: EvolutionInput
 ): Evolution {
   const { prices, benchmark, convert, from } = input;
-  if (transactions.length === 0) return nothing();
+  if (transactions.length === 0) return NO_EVOLUTION;
 
-  const events = transactions
+  let events = transactions
     .map((tx) => ({ ...tx, ticker: tx.ticker.toUpperCase(), isoDate: dayOf(tx.executed_at) }))
     .filter((tx) => tx.isoDate)
     .sort((a, b) => a.isoDate.localeCompare(b.isoDate) || (a.side === b.side ? 0 : a.side === "buy" ? -1 : 1));
-  const openings = opening.map((o) => ({ ...o, ticker: o.ticker.toUpperCase() })).sort((a, b) => a.date.localeCompare(b.date));
+  let openings = opening.map((o) => ({ ...o, ticker: o.ticker.toUpperCase() })).sort((a, b) => a.date.localeCompare(b.date));
+
+  // Without a rate a company goes out whole, money included: paid for but
+  // worth nothing, it would read as having lost everything.
+  const currencyOf = (ticker: string) => prices[ticker]?.currency ?? "USD";
+  const noRate = new Set<string>();
+  const unconverted = new Set<string>();
+  const needsRate = (ticker: string, currency: string, day: string) => {
+    if (convert(1, currency, day) !== null) return;
+    noRate.add(currency);
+    unconverted.add(ticker);
+  };
+  for (const o of openings) needsRate(o.ticker, currencyOf(o.ticker), o.date);
+  for (const tx of events) {
+    needsRate(tx.ticker, currencyOf(tx.ticker), tx.isoDate);
+    needsRate(tx.ticker, tx.price_currency ?? currencyOf(tx.ticker), tx.isoDate);
+    if (tx.total !== undefined && tx.total_currency) needsRate(tx.ticker, tx.total_currency, tx.isoDate);
+  }
+  events = events.filter((tx) => !unconverted.has(tx.ticker));
+  openings = openings.filter((o) => !unconverted.has(o.ticker));
 
   const { closes } = readHistory([...events, ...openings].map((x) => x.ticker), prices);
   const began = [events[0]?.isoDate, openings[0]?.date].filter(Boolean).sort()[0] ?? "";
@@ -225,14 +245,6 @@ export function myReturn(
 
   const missing = new Set<string>();
   const stale = new Set<string>();
-  const noRate = new Set<string>();
-  const toDisplay = (amount: number, currency: string, day: string) => {
-    const value = convert(amount, currency, day);
-    if (value === null) noRate.add(currency);
-    return value;
-  };
-
-  const currencyOf = (ticker: string) => prices[ticker]?.currency ?? "USD";
   /** The last known price: a close or, without one, what was paid in an operation. */
   const known = new Map<string, { price: number; currency: string; day: string }>();
   /** For opening shares without a close on their day: the first price that comes after it. */
@@ -268,7 +280,7 @@ export function myReturn(
         if (later) known.set(ticker, { ...later, day: "1970-01-01" });
       }
       const price = known.get(ticker);
-      const cost = price ? toDisplay(shares * price.price, price.currency, isoDate) : null;
+      const cost = price ? convert(shares * price.price, price.currency, isoDate) : null;
       held.set(ticker, (held.get(ticker) ?? 0) + shares);
       moneyIn += cost ?? 0;
     }
@@ -284,7 +296,7 @@ export function myReturn(
       const after = tx.side === "buy" ? before + shares : before - shares;
       held.set(tx.ticker, after <= EPSILON ? 0 : after);
       const paid = tx.total !== undefined ? tx.total * (shares / tx.shares) : shares * tx.price;
-      const amount = toDisplay(paid, tx.total !== undefined ? (tx.total_currency ?? currency) : currency, tx.isoDate) ?? 0;
+      const amount = convert(paid, tx.total !== undefined ? (tx.total_currency ?? currency) : currency, tx.isoDate) ?? 0;
       if (tx.side === "buy") moneyIn += amount;
       else moneyOut += amount;
     }
@@ -298,7 +310,7 @@ export function myReturn(
         continue;
       }
       if (isoDate >= start && daysBetween(price.day, isoDate) > STALE_DAYS) stale.add(ticker);
-      value += toDisplay(shares * price.price, price.currency, isoDate) ?? 0;
+      value += convert(shares * price.price, price.currency, isoDate) ?? 0;
     }
 
     const capital = previousValue + moneyIn;

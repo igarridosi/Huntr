@@ -190,6 +190,14 @@ describe("another currency", () => {
     expect(line(out)).toEqual([0, -20, -16]);
   });
 
+  it("never takes a missing rate for a total loss", () => {
+    const rest = { ...prices };
+    delete rest["EURUSD=X"];
+    const paid = { ...tx("buy", "A", 2, 1, 100), total: 100, total_currency: "EUR" };
+    const out = evolution.myReturn([paid], [], { ...euros, prices: rest, convert: converter("EUR", rest) });
+    expect(out).toMatchObject({ points: [], gain: null, noRate: ["USD"] });
+  });
+
   it("names the currency when there is no rate at all", () => {
     const rest = { ...prices };
     delete rest["GBPUSD=X"];
