@@ -5,10 +5,7 @@ import { useCallback, useMemo } from "react";
 import { STALE_TIMES } from "@/lib/constants";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
-import {
-  fetchStockProfile,
-  fetchStockQuote,
-} from "@/app/actions/stock";
+import { withSnapshots } from "@/lib/stock-snapshots";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   WatchlistStore,
@@ -216,40 +213,30 @@ export function useWatchlistStore() {
 }
 
 /**
- * A list's companies with their profile and quote, one request each. Keyed
+ * A list's companies with their profile and quote, in one request. Keyed
  * by the list and its tickers, so every page reading the same list shares
  * one cache entry.
  */
 export function useListEntries(list: WatchlistList | undefined) {
+  const queryClient = useQueryClient();
   const tickers = useMemo(() => list?.items.map((i) => i.ticker) ?? [], [list]);
   return useQuery<WatchlistEntry[]>({
     queryKey: [...WATCHLIST_ENRICHED_KEY, list?.id ?? "", tickers.join(",")],
     queryFn: async () => {
       if (!list || list.items.length === 0) return [];
-      return Promise.all(
-        list.items.map(async (item) => {
-          const [profile, quote] = await Promise.all([
-            fetchStockProfile(item.ticker),
-            fetchStockQuote(item.ticker),
-          ]);
-          return {
-            ticker: item.ticker,
-            added_at: item.added_at,
-            notes: item.notes,
-            tags: item.tags,
-            target_price: item.target_price,
-            profile,
-            quote,
-          };
-        })
-      );
+      return withSnapshots(list.items, queryClient);
     },
     staleTime: STALE_TIMES.WATCHLIST,
     enabled: tickers.length > 0,
   });
 }
 
-export function useWatchlist() {
+/**
+ * The watchlists and everything that can be done to them (membership, notes,
+ * tags, buy prices, alerts), without a single quote: for a control or a page
+ * that never shows the companies' figures. `useWatchlist` adds those.
+ */
+export function useWatchlistLists() {
   const { supabase, user, isLoading: isAuthLoading } = useSupabase();
   const { openGate } = useAuthGate();
   const queryClient = useQueryClient();
@@ -660,27 +647,6 @@ export function useWatchlist() {
     [alerts, alertsQueryKey, queryClient, store, supabase, user, watchlistQueryKey]
   );
 
-  // ── Data Enrichment ──
-
-  const enrichedQuery = useListEntries(activeList);
-
-  // Merge enriched data with latest store metadata so notes/tags
-  // updates reflect instantly without waiting for a re-fetch.
-  const data = useMemo(() => {
-    const enriched = enrichedQuery.data ?? [];
-    if (!activeList) return enriched;
-    return enriched.map((e) => {
-      const storeItem = activeList.items.find((i) => i.ticker === e.ticker);
-      if (!storeItem) return e;
-      return {
-        ...e,
-        notes: storeItem.notes,
-        tags: storeItem.tags,
-        target_price: storeItem.target_price,
-      };
-    });
-  }, [enrichedQuery.data, activeList]);
-
   // ── Import / Export ──
 
   const exportToCSV = useCallback((): string => {
@@ -715,11 +681,6 @@ export function useWatchlist() {
   );
 
   return {
-    // Enriched data (with instant metadata sync)
-    data,
-    isLoading: isAuthLoading || enrichedQuery.isLoading || storeQuery.isLoading,
-    isError: enrichedQuery.isError,
-
     // List management
     lists,
     activeListId,
@@ -764,5 +725,42 @@ export function useWatchlist() {
     // Backward compat (mutation states)
     isAdding: false,
     isRemoving: false,
+  };
+}
+
+/** `useWatchlistLists`, plus the active list's companies with their profile and quote. */
+export function useWatchlist() {
+  const { isLoading: isAuthLoading } = useSupabase();
+  const storeQuery = useWatchlistStore();
+  const watchlists = useWatchlistLists();
+  const { activeList } = watchlists;
+  // Until the reader's lists arrive, `activeList` is the starter one: asking
+  // for its companies would be a request nobody needs.
+  const enrichedQuery = useListEntries(storeQuery.data ? activeList : undefined);
+
+  // Merge enriched data with latest store metadata so notes/tags
+  // updates reflect instantly without waiting for a re-fetch.
+  const data = useMemo(() => {
+    const enriched = enrichedQuery.data ?? [];
+    if (!activeList) return enriched;
+    return enriched.map((e) => {
+      const storeItem = activeList.items.find((i) => i.ticker === e.ticker);
+      if (!storeItem) return e;
+      return {
+        ...e,
+        notes: storeItem.notes,
+        tags: storeItem.tags,
+        target_price: storeItem.target_price,
+      };
+    });
+  }, [enrichedQuery.data, activeList]);
+
+  return {
+    ...watchlists,
+
+    // Enriched data (with instant metadata sync)
+    data,
+    isLoading: isAuthLoading || enrichedQuery.isLoading || storeQuery.isLoading,
+    isError: enrichedQuery.isError,
   };
 }

@@ -150,7 +150,8 @@ export function WatchlistPane({ lists, activeListId, alerts, viewTabs }: Watchli
 
   const items = useMemo(() => list?.items ?? [], [list]);
   const tickers = useMemo(() => items.map((i) => i.ticker.toUpperCase()), [items]);
-  const entries = useListEntries(list);
+  // Not before the reader's own lists are in: until then these are the starter ones.
+  const entries = useListEntries(isPending ? undefined : list);
   const { data: week, isPending: weekPending } = useBatchPeriodPerformance(tickers, "1W");
   const { data: monthly, isPending: monthPending } = useBatchPeriodPerformance(tickers, "1M");
   const { data: history, isPending: historyPending } = useBatchDailyHistory(tickers, "1M");
