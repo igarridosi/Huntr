@@ -1784,7 +1784,7 @@ function PortfolioMetrics({
             ))
           ) : (
             <>
-              <ValuationTile pe={summary.weighted_pe} peCoverage={summary.pe_coverage} beta={summary.weighted_beta} />
+              <ValuationTile pe={summary.weighted_pe} peCoverage={summary.pe_coverage} beta={summary.weighted_beta} betaCoverage={summary.beta_coverage} />
               <IncomeTile yieldPct={summary.weighted_dividend_yield} annual={annualDividendIncome} />
               <ConcentrationTile
                 holding={topHolding ? { name: topHolding.ticker, weight: topHolding.weight } : null}
@@ -1824,14 +1824,26 @@ function MetricTile({
 const coveredShare = (share: number) => (share < 0.01 ? "under 1%" : `${Math.floor(share * 100 + 1e-6)}%`);
 
 /** Weighted P/E with its earnings yield, and beta on a scale with the market marked at 1. */
-function ValuationTile({ pe, peCoverage, beta }: { pe: number | null; peCoverage: number; beta: number }) {
+function ValuationTile({
+  pe,
+  peCoverage,
+  beta,
+  betaCoverage,
+}: {
+  pe: number | null;
+  peCoverage: number;
+  beta: number | null;
+  betaCoverage: number;
+}) {
   const BETA_MAX = 2.5;
-  const betaPos = Math.min(Math.max(beta, 0), BETA_MAX) / BETA_MAX;
+  const betaPos = Math.min(Math.max(beta ?? 0, 0), BETA_MAX) / BETA_MAX;
   const marketPos = 1 / BETA_MAX;
   const betaNote =
-    beta <= 0
+    beta == null
       ? "No beta for these positions yet."
-      : Math.abs(beta - 1) < 0.05
+      : beta < 0
+        ? "Tends to move against the market."
+        : Math.abs(beta - 1) < 0.05
         ? "Moves in step with the market."
         : beta > 1
           ? `Moves about ${Math.round((beta - 1) * 100)}% more than the market.`
@@ -1847,12 +1859,13 @@ function ValuationTile({ pe, peCoverage, beta }: { pe: number | null; peCoverage
         </div>
         <div>
           <p className="text-[11px] text-mist">Weighted beta</p>
-          <p className={cn("mt-0.5 font-mono text-xl font-semibold tabular-nums", beta > 1.2 ? "text-golden-hour" : "text-snow-peak")}>
-            {beta > 0 ? beta.toFixed(2) : "—"}
+          <p className={cn("mt-0.5 font-mono text-xl font-semibold tabular-nums", beta != null && beta > 1.2 ? "text-golden-hour" : "text-snow-peak")}>
+            {beta != null ? beta.toFixed(2) : "—"}
           </p>
+          {beta != null ? <p className="text-[11px] text-mist/70">covers {coveredShare(betaCoverage)}</p> : null}
         </div>
       </div>
-      {beta > 0 ? (
+      {beta != null ? (
         <div className="mt-3">
           <div className="relative h-1.5 rounded-full bg-gradient-to-r from-glacier/35 via-snow-peak/15 to-golden-hour/45">
             <span

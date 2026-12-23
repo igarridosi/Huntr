@@ -7,7 +7,7 @@ import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
 import { findKnownTickers, withSnapshots } from "@/lib/stock-snapshots";
 import { sectorGroups } from "@/lib/portfolio/sectors";
-import { weightedPe } from "@/lib/portfolio/weighted-metrics";
+import { weightedBeta, weightedPe } from "@/lib/portfolio/weighted-metrics";
 import { applyImport, type ImportedPosition, type ImportMode } from "@/lib/portfolio/apply-import";
 import { addLot, costIn, originalOf, quotedLot, withoutOriginal } from "@/lib/portfolio/cost";
 import { useCloses } from "@/hooks/use-closes";
@@ -266,13 +266,12 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
 
   // Weighted metrics
   let weighted_dividend_yield = 0;
-  let weighted_beta = 0;
   const pe = weightedPe(positions);
+  const beta = weightedBeta(positions);
 
   for (const p of positions) {
     if (!p.quote) continue;
     weighted_dividend_yield += normalizeDividendYield(p.quote.dividend_yield ?? 0) * p.weight;
-    weighted_beta += (p.quote.beta ?? 1) * p.weight;
   }
 
   return {
@@ -288,7 +287,8 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
     weighted_pe: pe.value,
     pe_coverage: pe.coverage,
     weighted_dividend_yield,
-    weighted_beta,
+    weighted_beta: beta.value,
+    beta_coverage: beta.coverage,
     realized_gain_loss: 0,
   };
 }

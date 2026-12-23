@@ -114,7 +114,10 @@ export interface PortfolioSummary {
   /** Share of the money in companies the P/E counts, 0-1. */
   pe_coverage: number;
   weighted_dividend_yield: number;
-  weighted_beta: number;
+  /** Null when no position held has one. */
+  weighted_beta: number | null;
+  /** Share of the money in positions with a beta, 0-1. */
+  beta_coverage: number;
   realized_gain_loss: number;
   unrealized_gain_loss: number;
   /** On the cost of what is held now. There is none for the realised gain, nor for both together. */

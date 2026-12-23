@@ -28,3 +28,20 @@ export function weightedPe(positions: readonly Weighed[]): WeightedMetric {
   }
   return { value: earnings > 0 ? coverage / earnings : null, coverage };
 }
+
+/**
+ * How much the portfolio swings beside the market, over the positions with a
+ * beta. Yahoo's quotes give 0 for "no data" (funds, recent listings), so 0
+ * counts as missing: taken as a beta it would pass for an asset that never moves.
+ */
+export function weightedBeta(positions: readonly Weighed[]): WeightedMetric {
+  let coverage = 0;
+  let sum = 0;
+  for (const { weight, quote } of positions) {
+    const beta = quote?.beta;
+    if (!beta || !Number.isFinite(beta) || !(weight > 0)) continue;
+    coverage += weight;
+    sum += beta * weight;
+  }
+  return { value: coverage > 0 ? sum / coverage : null, coverage };
+}
