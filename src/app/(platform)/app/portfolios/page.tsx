@@ -78,6 +78,7 @@ import { PortfolioCorrelation } from "@/components/portfolio/portfolio-correlati
 import { PriceGhost } from "@/components/stock/price-ghost";
 import { SectionTitle } from "@/components/portfolio/section-title";
 import { usePortfolio } from "@/hooks/use-portfolio";
+import { sectorGroups } from "@/lib/portfolio/sectors";
 import { useWatchlist } from "@/hooks/use-watchlist";
 import { useBatchDailyHistory, useBatchPeriodPerformance, useSearch } from "@/hooks/use-stock-data";
 import { formatCurrency, formatPercent, cn, enterDelay } from "@/lib/utils";
@@ -1894,33 +1895,7 @@ function AllocationBreakdown({
 }) {
   const [perfMode, setPerfMode] = useState<"today" | "all">("today");
 
-  const sectors = useMemo(() => {
-    return Object.entries(summary.sector_allocation)
-      .sort(([, a], [, b]) => b - a)
-      .map(([sector, weight]) => ({ sector, weight }));
-  }, [summary.sector_allocation]);
-
-  const sectorPerformance = useMemo(() => {
-    const map = new Map<string, { market: number; cost: number; day: number; gain: number }>();
-    for (const pos of positions) {
-      const sector = pos.profile?.sector || "Unknown";
-      const current = map.get(sector) ?? { market: 0, cost: 0, day: 0, gain: 0 };
-      current.market += pos.market_value;
-      current.cost += pos.cost_basis;
-      current.day += pos.day_gain_loss;
-      current.gain += pos.gain_loss;
-      map.set(sector, current);
-    }
-
-    return Object.fromEntries(
-      Array.from(map.entries()).map(([sector, agg]) => {
-        const previous = agg.market - agg.day;
-        const todayPct = previous > 0 ? agg.day / previous : 0;
-        const allPct = agg.cost > 0 ? agg.gain / agg.cost : 0;
-        return [sector, { todayPct, allPct }];
-      })
-    );
-  }, [positions]);
+  const sectors = useMemo(() => sectorGroups(positions), [positions]);
 
   const donutData = useMemo(() => {
     return sectors.map((entry) => ({
@@ -2021,8 +1996,7 @@ function AllocationBreakdown({
                 </div>
 
                 <div className="space-y-1.5">
-                  {sectors.map(({ sector, weight }) => {
-                    const perf = sectorPerformance[sector];
+                  {sectors.map(({ sector, weight, ...perf }) => {
                     const pct = perfMode === "today" ? perf?.todayPct ?? 0 : perf?.allPct ?? 0;
                     return (
                       <div key={sector} className="flex items-center justify-between gap-2 rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.025] px-2 py-1.5">
@@ -2403,18 +2377,7 @@ function PositionTable({
 
   const grouped = useMemo(() => {
     if (!groupBySector) return null;
-    const map = new Map<string, EnrichedPosition[]>();
-    positions.forEach((pos) => {
-      const key = pos.profile?.sector || "Unknown";
-      const current = map.get(key) ?? [];
-      current.push(pos);
-      map.set(key, current);
-    });
-    return Array.from(map.entries()).sort((a, b) => {
-      const totalA = a[1].reduce((sum, p) => sum + p.market_value, 0);
-      const totalB = b[1].reduce((sum, p) => sum + p.market_value, 0);
-      return totalB - totalA;
-    });
+    return sectorGroups(positions).map((g) => [g.sector, g.positions] as const);
   }, [groupBySector, positions]);
 
   const renderRow = (pos: EnrichedPosition, rowIndex: number) => (

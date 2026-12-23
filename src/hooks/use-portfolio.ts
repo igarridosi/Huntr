@@ -6,6 +6,7 @@ import { STALE_TIMES } from "@/lib/constants";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
 import { findKnownTickers, withSnapshots } from "@/lib/stock-snapshots";
+import { sectorGroups } from "@/lib/portfolio/sectors";
 import { applyImport, type ImportedPosition, type ImportMode } from "@/lib/portfolio/apply-import";
 import type {
   PortfolioStore,
@@ -241,11 +242,7 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
     previousTotalValue > 0 ? total_day_gain_loss / previousTotalValue : 0;
 
   // Sector allocation
-  const sector_allocation: Record<string, number> = {};
-  for (const p of positions) {
-    const sector = p.profile?.sector || "Unknown";
-    sector_allocation[sector] = (sector_allocation[sector] ?? 0) + p.weight;
-  }
+  const sector_allocation = Object.fromEntries(sectorGroups(positions).map((g) => [g.sector, g.weight]));
 
   // Weighted metrics
   let weighted_pe = 0;

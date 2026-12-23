@@ -1,0 +1,45 @@
+import { toGicsSector } from "@/lib/screener/sectors";
+import type { EnrichedPosition } from "@/types/portfolio";
+
+export interface SectorGroup {
+  /** A GICS name, or "Unknown" (funds, and companies without one). */
+  sector: string;
+  positions: EnrichedPosition[];
+  market_value: number;
+  /** Share of the portfolio, from 0 to 1. */
+  weight: number;
+  /** Changes of the group as a whole, as fractions. */
+  todayPct: number;
+  allPct: number;
+}
+
+/**
+ * The positions by sector, largest first. Profiles name one sector in more
+ * than one way ("Technology", "Information Technology"), so the names are
+ * unified before anything is added up.
+ */
+export function sectorGroups(positions: readonly EnrichedPosition[]): SectorGroup[] {
+  const groups = new Map<string, EnrichedPosition[]>();
+  for (const pos of positions) {
+    const sector = toGicsSector(pos.profile?.sector) ?? "Unknown";
+    const group = groups.get(sector);
+    if (group) group.push(pos);
+    else groups.set(sector, [pos]);
+  }
+  return [...groups]
+    .map(([sector, group]) => {
+      const sum = (read: (p: EnrichedPosition) => number) => group.reduce((total, p) => total + read(p), 0);
+      const market_value = sum((p) => p.market_value);
+      const cost = sum((p) => p.cost_basis);
+      const today = sum((p) => p.day_gain_loss);
+      return {
+        sector,
+        positions: group,
+        market_value,
+        weight: sum((p) => p.weight),
+        todayPct: market_value - today > 0 ? today / (market_value - today) : 0,
+        allPct: cost > 0 ? sum((p) => p.gain_loss) / cost : 0,
+      };
+    })
+    .sort((a, b) => b.market_value - a.market_value);
+}
