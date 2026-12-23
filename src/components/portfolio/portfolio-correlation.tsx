@@ -8,6 +8,7 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBatchDailyHistory } from "@/hooks/use-stock-data";
 import { analyzeCorrelation, type CorrelationCluster, type PositionRisk } from "@/lib/portfolio/correlation";
+import { isFund } from "@/lib/portfolio/sectors";
 import { toGicsSector } from "@/lib/screener/sectors";
 import { cn } from "@/lib/utils";
 import type { EnrichedPosition } from "@/types/portfolio";
@@ -62,7 +63,11 @@ function cellText(c: number): string {
  * those groups so they read as blocks, and sets each position's share of the
  * risk beside its share of the money.
  */
-export function PortfolioCorrelation({ positions }: { positions: EnrichedPosition[] }) {
+export function PortfolioCorrelation({ positions: all }: { positions: EnrichedPosition[] }) {
+  // A fund is many companies at once, and often a young listing on another
+  // exchange: how it moves beside one stock says little about either.
+  const positions = useMemo(() => all.filter((p) => !isFund(p.profile)), [all]);
+  const hasFunds = positions.length < all.length;
   const [range, setRange] = useState<Range>("1Y");
 
   const top = useMemo(() => [...positions].sort((a, b) => b.weight - a.weight).slice(0, MAX_TICKERS), [positions]);
@@ -91,7 +96,7 @@ export function PortfolioCorrelation({ positions }: { positions: EnrichedPositio
             title="How your portfolio moves"
             description={`Whether your positions are separate bets, or one bet under several names.${
               positions.length > MAX_TICKERS ? ` Your ${MAX_TICKERS} largest positions.` : ""
-            }`}
+            }${hasFunds ? " Funds are left out." : ""}`}
           />
           {positions.length > 1 ? (
             <SegmentedTabs items={RANGES} value={range} onChange={setRange} ariaLabel="Correlation window" size="sm" />
@@ -101,7 +106,7 @@ export function PortfolioCorrelation({ positions }: { positions: EnrichedPositio
 
       <CardContent className="pt-2">
         {positions.length < 2 ? (
-          <p className="text-xs text-mist">Add at least two positions to see how they move together.</p>
+          <p className="text-xs text-mist">{hasFunds ? "Add at least two stocks" : "Add at least two positions"} to see how they move together.</p>
         ) : (
           // Two columns: on the left the verdict (the three figures, then the
           // groups that move as one); on the right the evidence to study, the
@@ -115,6 +120,7 @@ export function PortfolioCorrelation({ positions }: { positions: EnrichedPositio
                 count={analysis.analysed.length}
                 top={analysis.clusters[0] ? { cluster: analysis.clusters[0], name: clusterName(analysis.clusters[0]) } : null}
                 weighted={analysis.weightedCorrelation}
+                hasFunds={hasFunds}
               />
 
               <section aria-labelledby="pc-groups" className="min-w-0">
@@ -177,6 +183,7 @@ function Headline({
   count,
   top,
   weighted,
+  hasFunds,
 }: {
   ready: boolean;
   loading: boolean;
@@ -184,6 +191,7 @@ function Headline({
   count: number;
   top: { cluster: CorrelationCluster; name: string } | null;
   weighted: number | null;
+  hasFunds: boolean;
 }) {
   if (loading) {
     return (
@@ -209,7 +217,7 @@ function Headline({
       <Stat
         label="Largest group"
         value={top ? pct(top.cluster.weight) : "None"}
-        unit={top ? "of your money" : undefined}
+        unit={top ? (hasFunds ? "of your money in stocks" : "of your money") : undefined}
         tone={!top ? "good" : top.cluster.weight >= 0.4 ? "bad" : top.cluster.weight >= 0.2 ? "neutral" : "good"}
         note={
           top

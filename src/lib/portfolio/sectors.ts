@@ -16,8 +16,12 @@ export interface SectorGroup {
 const FUND_TYPES = new Set(["ETF", "MUTUALFUND"]);
 
 /** Whether it is a fund is for Yahoo to say: a name with "Fund" in it proves nothing. */
+export function isFund(profile: EnrichedPosition["profile"]): boolean {
+  return FUND_TYPES.has(profile?.quote_type ?? "");
+}
+
 export function sectorOf(profile: EnrichedPosition["profile"]): string {
-  return toGicsSector(profile?.sector) ?? (FUND_TYPES.has(profile?.quote_type ?? "") ? "Funds" : "Unknown");
+  return toGicsSector(profile?.sector) ?? (isFund(profile) ? "Funds" : "Unknown");
 }
 
 /**
