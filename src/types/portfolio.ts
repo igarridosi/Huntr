@@ -18,7 +18,37 @@ export interface PortfolioTransaction {
   price: number;
   executed_at: string; // ISO date
   realized_gain_loss: number;
+  // From a broker's history; absent in operations entered by hand.
+  /** The broker's own id: the same operation is never saved twice. */
+  external_id?: string;
+  isin?: string;
+  name?: string;
+  /** Of `price`. Without it, the currency the company is quoted in. */
+  price_currency?: string;
+  /** What was really paid or received, fees included. */
+  total?: number;
+  total_currency?: string;
+  /** Of `realized_gain_loss`. */
+  realized_currency?: string;
 }
+
+/** Shares already held when the recorded history begins. Not a purchase: it has no price. */
+export interface OpeningPosition {
+  ticker: string;
+  shares: number;
+  date: string; // YYYY-MM-DD
+}
+
+/** A split the earlier operations have already been adjusted for. */
+export interface AppliedSplit {
+  id: string;
+  isin: string;
+  /** New shares per old share. */
+  ratio: number;
+  executed_at: string;
+}
+
+export type DisplayCurrency = "USD" | "EUR";
 
 export interface Portfolio {
   id: string;
@@ -27,8 +57,16 @@ export interface Portfolio {
   transaction_history: PortfolioTransaction[];
   created_at: string;       // ISO date
   realized_gain_loss: number;
-  /** Uninvested cash the user keeps beside the positions, in USD. */
+  /** Uninvested cash the user keeps beside the positions. */
   cash?: number;
+  /** USD when absent. */
+  cash_currency?: DisplayCurrency;
+  /** What the totals are shown in. USD when absent. */
+  currency?: DisplayCurrency;
+  opening_positions?: OpeningPosition[];
+  applied_splits?: AppliedSplit[];
+  /** The ticker chosen for each ISIN, for the next import. */
+  isin_tickers?: Record<string, string>;
   /** Whether the page shows the cash. Off until the user turns it on. */
   show_cash?: boolean;
 }
@@ -38,7 +76,7 @@ export interface PortfolioStore {
   activePortfolioId: string;
 }
 
-/** Enriched position — merged with live quote + profile data */
+/** Enriched position — merged with live quote + profile data. Amounts are in the page's currency. */
 export interface EnrichedPosition extends PortfolioPosition {
   profile: import("./stock").StockProfile | null;
   quote: import("./stock").StockQuote | null;
@@ -52,6 +90,8 @@ export interface EnrichedPosition extends PortfolioPosition {
   // Daily P&L
   day_gain_loss: number;
   day_gain_loss_percent: number;
+  /** There was no exchange rate, so its amounts are 0 and it must be reported. */
+  no_rate?: true;
 }
 
 /** Portfolio-level aggregate metrics */
