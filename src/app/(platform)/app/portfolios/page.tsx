@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
@@ -38,6 +38,9 @@ import {
   Lock,
   UserPlus,
   LogIn,
+  Wallet,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -48,11 +51,12 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
+  ReferenceLine,
   PieChart as RechartsPieChart,
   Pie,
   Cell,
 } from "recharts";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { Badge } from "@/components/ui/badge";
@@ -69,10 +73,9 @@ import { TickerLogo } from "@/components/ui/ticker-logo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FeedbackToast, type FeedbackToastVariant } from "@/components/ui/feedback-toast";
 import { DipFinderPanel } from "@/components/dip-finder/dip-finder-panel";
-import { RiskMetricsPanel } from "@/components/portfolio/risk-metrics-panel";
-import { CorrelationHeatmap } from "@/components/portfolio/correlation-heatmap";
-import { WhatIfSimulator } from "@/components/portfolio/what-if-simulator";
-import { RebalanceAdvisor } from "@/components/portfolio/rebalance-advisor";
+import { PortfolioCorrelation } from "@/components/portfolio/portfolio-correlation";
+import { PriceGhost } from "@/components/stock/price-ghost";
+import { SectionTitle } from "@/components/portfolio/section-title";
 import { usePortfolio } from "@/hooks/use-portfolio";
 import { useWatchlist } from "@/hooks/use-watchlist";
 import { useBatchDailyHistory, useBatchPeriodPerformance, useSearch } from "@/hooks/use-stock-data";
@@ -678,7 +681,7 @@ function PortfolioEvolutionChart({
   positions: EnrichedPosition[];
   transactionHistory: PortfolioTransaction[];
 }) {
-  const [range, setRange] = useState<PerformanceRange>("1M");
+  const [range, setRange] = useState<PerformanceRange>("YTD");
   const [compareBenchmark, setCompareBenchmark] = useState(true);
   const prefersReducedMotion = usePrefersReducedMotion();
   // Long enough to read as a sweep, short enough never to delay reading the
@@ -979,25 +982,29 @@ function PortfolioEvolutionChart({
     const min = Math.min(...values);
     const max = Math.max(...values);
     const span = Math.max(max - min, 0.5);
-    const paddedMin = min - span * 0.14;
-    const paddedMax = max + span * 0.14;
-    const rawStep = Math.max((paddedMax - paddedMin) / 4, 0.25);
+    // Little headroom: every pixel of padding is a pixel the line does not
+    // move in, and a flat-looking line was the complaint.
+    const paddedMin = min - span * 0.05;
+    const paddedMax = max + span * 0.05;
+    const rawStep = Math.max((paddedMax - paddedMin) / 5, 0.1);
 
     const magnitude = 10 ** Math.floor(Math.log10(rawStep));
     const normalized = rawStep / magnitude;
-    const niceBase = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+    const niceBase = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
     const step = niceBase * magnitude;
 
-    const start = Math.floor(paddedMin / step) * step;
-    const end = Math.ceil(paddedMax / step) * step;
-
+    // The axis ends where the data does (plus a sliver), not at the next
+    // round number: rounding out to a whole step left a band of empty plot
+    // above and below the line. The labels are the round steps inside it,
+    // kept clear of both edges so none collides with the axis or the dates.
+    const edge = step * 0.25;
     const ticks: number[] = [];
-    for (let current = start; current <= end + step * 0.1; current += step) {
+    for (let current = Math.ceil((paddedMin + edge) / step) * step; current <= paddedMax - edge; current += step) {
       ticks.push(Number(current.toFixed(4)));
     }
 
     return {
-      domain: [start, end] as [number, number],
+      domain: [paddedMin, paddedMax] as [number, number],
       ticks,
     };
   }, [chartData, compareBenchmark]);
@@ -1010,10 +1017,13 @@ function PortfolioEvolutionChart({
 
   const formatXAxis = useCallback((isoDate: string) => {
     const parsed = new Date(`${isoDate}T00:00:00Z`);
-    const month = parsed.toLocaleDateString("en-US", { month: "short" });
-    const year = parsed.toLocaleDateString("en-US", { year: "2-digit" });
+    const month = parsed.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+    // A week or a month spans one or two months: label the days, or every
+    // tick reads the same.
+    if (range === "1W" || range === "1M") return `${month} ${parsed.getUTCDate()}`;
+    const year = parsed.toLocaleDateString("en-US", { year: "2-digit", timeZone: "UTC" });
     return `${month} '${year}`;
-  }, []);
+  }, [range]);
 
   const renderTooltip = useCallback(
     ({ active, payload, label }: { active?: boolean; payload?: ReadonlyArray<{ dataKey?: string; value?: number }>; label?: string | number }) => {
@@ -1049,29 +1059,12 @@ function PortfolioEvolutionChart({
   );
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] items-center gap-3">
-          <CardTitle className="text-sm flex items-center gap-2 lg:justify-self-start">
-            <TrendingUp className="w-4 h-4 text-sunset-orange" /> Portfolio Evolution
-          </CardTitle>
+    <Card className="flex flex-col xl:flex-1">
+      <CardHeader className="space-y-0 px-5 pb-1 pt-5">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <SectionTitle icon={TrendingUp} title="Portfolio Evolution" description="Time-weighted return, net of deposits and withdrawals" />
 
-          <div className="flex items-center justify-center gap-2 lg:justify-self-center">
-            <div className="rounded-md ring-1 ring-inset ring-wolf-border/50 bg-snow-peak/[0.05] px-2.5 py-1">
-              <p className="text-[10px] text-mist leading-none">Portfolio</p>
-              <p className={cn("text-xs font-mono font-semibold mt-1", periodReturns.portfolio >= 0 ? "text-sunset-orange" : "text-bearish")}>
-                {periodReturns.portfolio >= 0 ? "+" : ""}{formatPct(periodReturns.portfolio)}
-              </p>
-            </div>
-            <div className="rounded-md ring-1 ring-inset ring-wolf-border/50 bg-snow-peak/[0.05] px-2.5 py-1">
-              <p className="text-[10px] text-mist leading-none">S&P 500</p>
-              <p className={cn("text-xs font-mono font-semibold mt-1", periodReturns.benchmark >= 0 ? "text-slate-300" : "text-bearish")}>
-                {periodReturns.benchmark >= 0 ? "+" : ""}{formatPct(periodReturns.benchmark)}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 lg:justify-self-end">
+          <div className="flex flex-wrap items-center gap-2">
             <SegmentedTabs
               items={RANGE_ITEMS}
               value={range}
@@ -1084,28 +1077,72 @@ function PortfolioEvolutionChart({
               onClick={() => setCompareBenchmark((v) => !v)}
               aria-pressed={compareBenchmark}
               className={cn(
-                "rounded-lg px-2 py-1 text-[11px] ring-1 ring-inset",
+                "inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-medium ring-1 ring-inset",
                 "transition-[background-color,color,box-shadow,transform] duration-150 ease-out",
                 "active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100",
                 compareBenchmark
-                  ? "bg-sunset-orange/12 text-sunset-orange ring-sunset-orange/40"
+                  ? "bg-snow-peak/[0.06] text-snow-peak ring-wolf-border/60"
                   : "text-mist ring-wolf-border/40 hover:bg-snow-peak/[0.06] hover:text-snow-peak"
               )}
             >
-              Benchmark (S&P 500)
+              <span className={cn("h-2 w-2 rounded-full", compareBenchmark ? "bg-[#7A8FA8]" : "bg-mist/40")} />
+              S&P 500
             </button>
           </div>
         </div>
+
+        {/* The period's result, read before the line: large for the
+            portfolio, quieter for the comparison. */}
+        <div className="mt-4 flex flex-wrap items-baseline gap-x-6 gap-y-1">
+          <p className="flex items-baseline gap-2">
+            <span
+              className={cn(
+                "font-mono text-[28px] font-semibold leading-none tabular-nums tracking-[-0.03em]",
+                periodReturns.portfolio >= 0 ? "text-sunset-orange" : "text-bearish"
+              )}
+            >
+              {periodReturns.portfolio >= 0 ? "+" : ""}
+              {formatPct(periodReturns.portfolio)}
+            </span>
+            <span className="text-xs text-mist">portfolio · {range === "ALL" ? "all time" : range}</span>
+          </p>
+          {compareBenchmark ? (
+            <p className="flex items-baseline gap-2">
+              <span
+                className={cn(
+                  "font-mono text-base font-medium leading-none tabular-nums",
+                  periodReturns.benchmark >= 0 ? "text-slate-300" : "text-bearish"
+                )}
+              >
+                {periodReturns.benchmark >= 0 ? "+" : ""}
+                {formatPct(periodReturns.benchmark)}
+              </span>
+              <span className="text-xs text-mist">S&P 500</span>
+              <span
+                className={cn(
+                  "font-mono text-xs tabular-nums",
+                  periodReturns.portfolio - periodReturns.benchmark >= 0 ? "text-bullish" : "text-bearish"
+                )}
+              >
+                ({periodReturns.portfolio - periodReturns.benchmark >= 0 ? "+" : ""}
+                {(periodReturns.portfolio - periodReturns.benchmark).toFixed(2)} pts)
+              </span>
+            </p>
+          ) : null}
+        </div>
       </CardHeader>
-      <CardContent>
+      {/* On desktop the plot takes whatever height the column beside it leaves;
+          elsewhere it follows the screen, between 240px and 420px. */}
+      <CardContent className="flex h-[clamp(240px,calc(100dvh-470px),420px)] flex-col px-2 pb-3 pt-2 sm:px-3 xl:h-auto xl:min-h-[260px] xl:flex-1">
         {isLoading ? (
-          <Skeleton className="h-64 w-full" />
+          <PriceGhost />
         ) : chartData.length === 0 ? (
-          <div className="h-64 w-full rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.03] flex items-center justify-center text-sm text-mist">
+          <div className="w-full flex-1 rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.03] flex items-center justify-center text-sm text-mist">
             No historical data available for this range.
           </div>
         ) : (
-          <ResponsiveContainer width="100%" height={260}>
+          <div className="relative min-h-0 flex-1">
+          <ResponsiveContainer width="100%" height="100%" className="absolute inset-0">
             {/* Keyed on the range alone. Changing the window replaces the whole
                 series, and letting Recharts tween one path into another with a
                 different point count makes the line writhe rather than redraw -
@@ -1115,11 +1152,11 @@ function PortfolioEvolutionChart({
             <AreaChart
               key={range}
               data={chartData}
-              margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+              margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
             >
               <defs>
                 <linearGradient id="portfolioArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#FF8C42" stopOpacity={0.4} />
+                  <stop offset="0%" stopColor="#FF8C42" stopOpacity={0.28} />
                   <stop offset="100%" stopColor="#FF8C42" stopOpacity={0} />
                 </linearGradient>
               </defs>
@@ -1128,7 +1165,8 @@ function PortfolioEvolutionChart({
                 dataKey="isoDate"
                 axisLine={false}
                 tickLine={false}
-                minTickGap={68}
+                minTickGap={56}
+                padding={{ left: 4, right: 4 }}
                 tickMargin={8}
                 tick={{ fill: c.tick, fontSize: 11 }}
                 tickFormatter={formatXAxis}
@@ -1141,7 +1179,9 @@ function PortfolioEvolutionChart({
                 domain={yAxisConfig.domain}
                 ticks={yAxisConfig.ticks}
                 tickFormatter={(v: number) => formatPct(v)}
+                width={42}
               />
+              <ReferenceLine y={0} stroke={c.tick} strokeOpacity={0.45} />
               <Tooltip
                 cursor={{ stroke: c.tick, strokeWidth: 1, strokeDasharray: "4 4" }}
                 content={renderTooltip}
@@ -1154,8 +1194,10 @@ function PortfolioEvolutionChart({
                 type="linear"
                 dataKey="portfolioPct"
                 stroke="#FF8C42"
-                strokeWidth={2.9}
+                strokeWidth={2.6}
+                strokeLinejoin="round"
                 fill="url(#portfolioArea)"
+                baseValue={yAxisConfig.domain[0]}
                 dot={false}
                 activeDot={{ r: 3.5, stroke: "#FF8C42", strokeWidth: 2, fill: c.dotStroke }}
                 isAnimationActive={!prefersReducedMotion}
@@ -1167,7 +1209,9 @@ function PortfolioEvolutionChart({
                   type="linear"
                   dataKey="benchmarkPct"
                   stroke="#7A8FA8"
-                  strokeWidth={2.7}
+                  strokeWidth={1.4}
+                  strokeOpacity={0.85}
+                  strokeLinejoin="round"
                   fill="transparent"
                   dot={false}
                   activeDot={{ r: 3, stroke: "#7A8FA8", strokeWidth: 2, fill: c.dotStroke }}
@@ -1181,6 +1225,7 @@ function PortfolioEvolutionChart({
               )}
             </AreaChart>
           </ResponsiveContainer>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -1724,14 +1769,27 @@ function TransactionActivityFeed({
 // SUMMARY KPI ROW
 // ═══════════════════════════════════════════════════════
 
-function SummaryKPIs({ summary, isLoading }: { summary: PortfolioSummary; isLoading: boolean }) {
+function SummaryKPIs({
+  summary,
+  isLoading,
+  cash,
+  showCash,
+  onCashChange,
+}: {
+  summary: PortfolioSummary;
+  isLoading: boolean;
+  cash: number;
+  showCash: boolean;
+  onCashChange: (patch: { cash?: number; show_cash?: boolean }) => void;
+}) {
+  const total = summary.total_market_value + (showCash ? cash : 0);
   const kpis = [
     {
       label: "Market Value",
       value: formatCurrency(summary.total_market_value, { compact: true }),
+      sub: showCash && cash > 0 ? `${formatCurrency(total, { compact: true })} with cash` : undefined,
       icon: DollarSign,
       color: "text-sunset-orange",
-      glow: "bg-sunset-orange",
     },
     {
       label: "Total Return",
@@ -1739,7 +1797,6 @@ function SummaryKPIs({ summary, isLoading }: { summary: PortfolioSummary; isLoad
       sub: formatPercent(summary.total_gain_loss_percent),
       icon: summary.total_return_gain_loss >= 0 ? TrendingUp : TrendingDown,
       color: summary.total_return_gain_loss >= 0 ? "text-bullish" : "text-bearish",
-      glow: summary.total_return_gain_loss >= 0 ? "bg-bullish" : "bg-bearish",
     },
     {
       label: "Today",
@@ -1747,74 +1804,155 @@ function SummaryKPIs({ summary, isLoading }: { summary: PortfolioSummary; isLoad
       sub: formatPercent(summary.total_day_gain_loss_percent),
       icon: Activity,
       color: summary.total_day_gain_loss >= 0 ? "text-bullish" : "text-bearish",
-      glow: summary.total_day_gain_loss >= 0 ? "bg-bullish" : "bg-bearish",
     },
     {
       label: "Cost Basis",
       value: formatCurrency(summary.total_cost_basis, { compact: true }),
       icon: Target,
       color: "text-golden-hour",
-      glow: "bg-golden-hour",
     },
   ];
 
+  /* One strip under the chart rather than separate cards: the figures belong
+     to the line above them, and a single surface keeps them from competing
+     with it. Each cell takes its metric's colour, so the strip reads green or
+     red before a number is parsed. Cash is optional: a fifth cell when shown,
+     and the switch at the strip's end either way. */
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-      {kpis.map((kpi, kpiIndex) => (
-        <Card
-          key={kpi.label}
-          className="insight-enter overflow-hidden"
-          style={enterDelay(kpiIndex * 40)}
-        >
-          <CardContent className="relative p-4">
-            {/* Every tile carried the same orange bloom in its corner, which
-                made four different figures look like four of the same thing.
-                The tile now borrows the metric's own colour, so the row reads
-                as green when the book is up and red when it is down before a
-                single number is parsed. */}
-            <div
-              className={cn(
-                "pointer-events-none absolute -right-8 -top-8 h-20 w-20 rounded-full blur-2xl",
-                kpi.glow,
-                "opacity-[0.12]"
-              )}
-            />
+    <Card className="flex overflow-hidden">
+      <div
+        className={cn(
+          "grid min-w-0 flex-1 grid-cols-2 divide-wolf-border/30 sm:divide-x",
+          showCash ? "sm:grid-cols-5" : "sm:grid-cols-4"
+        )}
+      >
+        {kpis.map((kpi) => (
+          <div key={kpi.label} className="min-w-0 px-4 py-3">
             {isLoading ? (
-              <div className="space-y-2">
-                <Skeleton className="h-3 w-20" />
-                <Skeleton className="h-6 w-28" />
-              </div>
+              <KpiSkeleton />
             ) : (
               <>
-                <div className="mb-2 flex items-center gap-2">
-                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg ring-1 ring-inset ring-wolf-border/40 bg-snow-peak/[0.035]">
-                    <kpi.icon className={cn("w-3.5 h-3.5", kpi.color)} />
-                  </span>
-                  <p className="text-[10px] font-medium uppercase tracking-[0.09em] text-mist/60">
-                    {kpi.label}
-                  </p>
-                </div>
-                {/* Tabular figures so the four tiles stay aligned as prices
-                    tick, and tighter tracking because at this size the default
-                    spacing reads as gaps between digits. */}
-                <p
-                  className={cn(
-                    "font-mono text-xl font-semibold tabular-nums tracking-[-0.02em]",
-                    kpi.color
-                  )}
-                >
+                <p className="flex items-center gap-1.5 whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.09em] text-mist/60">
+                  <kpi.icon className={cn("h-3 w-3", kpi.color)} />
+                  {kpi.label}
+                </p>
+                {/* Tabular figures so the cells stay aligned as prices tick. */}
+                <p className={cn("mt-1.5 truncate font-mono text-lg font-semibold tabular-nums tracking-[-0.02em]", kpi.color)}>
                   {kpi.value}
                 </p>
-                {kpi.sub && (
-                  <p className={cn("mt-1 font-mono text-xs tabular-nums", kpi.color)}>
-                    {kpi.sub}
-                  </p>
-                )}
+                {kpi.sub ? (
+                  <p className={cn("truncate font-mono text-[11px] tabular-nums opacity-80", kpi.color)}>{kpi.sub}</p>
+                ) : null}
               </>
             )}
-          </CardContent>
-        </Card>
-      ))}
+          </div>
+        ))}
+        {showCash ? (
+          <CashCell
+            cash={cash}
+            share={total > 0 ? cash / total : 0}
+            isLoading={isLoading}
+            onChange={(value) => onCashChange({ cash: value })}
+          />
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={() => onCashChange({ show_cash: !showCash })}
+        aria-pressed={showCash}
+        aria-label={showCash ? "Hide cash" : "Show cash"}
+        title={showCash ? "Hide cash" : "Show cash"}
+        className={cn(
+          "flex w-10 shrink-0 flex-col items-center justify-center gap-1 border-l border-wolf-border/30 text-mist",
+          "transition-colors duration-150 hover:bg-snow-peak/[0.04] hover:text-snow-peak",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sunset-orange/50"
+        )}
+      >
+        <Wallet className="h-3.5 w-3.5" />
+        {showCash ? <EyeOff className="h-3 w-3 opacity-70" /> : <Eye className="h-3 w-3 opacity-70" />}
+      </button>
+    </Card>
+  );
+}
+
+function KpiSkeleton() {
+  return (
+    <div className="space-y-2">
+      <Skeleton className="h-3 w-16" />
+      <Skeleton className="h-5 w-24" />
+    </div>
+  );
+}
+
+/** The cash cell: its amount, its share of everything, and an edit in place. */
+function CashCell({
+  cash,
+  share,
+  isLoading,
+  onChange,
+}: {
+  cash: number;
+  share: number;
+  isLoading: boolean;
+  onChange: (value: number) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  const commit = () => {
+    const value = Number(draft.replace(/[,$\s]/g, ""));
+    if (draft.trim() !== "" && Number.isFinite(value) && value >= 0) onChange(value);
+    setEditing(false);
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-w-0 px-4 py-3">
+        <KpiSkeleton />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-0 px-4 py-3">
+      <p className="flex items-center gap-1.5 whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.09em] text-mist/60">
+        <Wallet className="h-3 w-3 text-glacier" />
+        Cash
+      </p>
+      {editing ? (
+        <input
+          autoFocus
+          inputMode="decimal"
+          aria-label="Cash amount in USD"
+          placeholder="0"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") setEditing(false);
+          }}
+          className="mt-1 w-full rounded-md bg-snow-peak/[0.05] px-1.5 py-0.5 font-mono text-lg font-semibold tabular-nums text-glacier ring-1 ring-inset ring-wolf-border/60 focus:outline-none focus:ring-sunset-orange/50"
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(cash > 0 ? String(cash) : "");
+            setEditing(true);
+          }}
+          className="group mt-1.5 flex max-w-full items-center gap-1.5 text-left"
+          aria-label="Edit cash"
+        >
+          <span className="truncate font-mono text-lg font-semibold tabular-nums tracking-[-0.02em] text-glacier">
+            {formatCurrency(cash, { compact: true })}
+          </span>
+          <Pencil className="h-3 w-3 shrink-0 text-mist opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+        </button>
+      )}
+      <p className="truncate font-mono text-[11px] tabular-nums text-glacier/80">
+        {cash > 0 ? `${(share * 100).toFixed(1)}% of total` : "Click to add"}
+      </p>
     </div>
   );
 }
@@ -1891,6 +2029,46 @@ function getSectorColorHex(sector: string) {
   return SECTOR_COLORS[sector]?.hex ?? "#334155";
 }
 
+/** The allocation card while it loads: a donut ring beside its legend. */
+function SectorAllocationSkeleton() {
+  return (
+    <div className="mt-2 grid grid-cols-1 items-center gap-4 sm:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[160px_minmax(0,1fr)] 2xl:grid-cols-[208px_minmax(0,1fr)]">
+      <div className="relative mx-auto h-52 w-52 xl:h-40 xl:w-40 2xl:h-52 2xl:w-52">
+        <Skeleton shape="circle" className="h-full w-full" />
+        <div className="absolute inset-[17%] rounded-full bg-wolf-surface" />
+      </div>
+      <div className="space-y-1.5">
+        {["w-32", "w-40", "w-24", "w-36", "w-28"].map((w) => (
+          <div key={w} className="flex items-center justify-between rounded-md px-2 py-2 ring-1 ring-inset ring-wolf-border/25">
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-2.5 w-2.5 rounded-sm" />
+              <Skeleton shape="line" className={cn("h-3", w)} />
+            </div>
+            <div className="space-y-1">
+              <Skeleton shape="line" className="ml-auto h-3 w-10" />
+              <Skeleton shape="line" className="ml-auto h-2 w-8" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A top-holding row while it loads: logo, ticker and name, weight. */
+function HoldingRowSkeleton({ className }: { className?: string }) {
+  return (
+    <div className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 ring-1 ring-inset ring-wolf-border/25", className)}>
+      <Skeleton className="h-7 w-7 shrink-0 rounded-md" />
+      <div className="flex-1 space-y-1.5">
+        <Skeleton shape="line" className="h-3 w-12" />
+        <Skeleton shape="line" className="h-2 w-24" />
+      </div>
+      <Skeleton shape="line" className="h-3 w-9" />
+    </div>
+  );
+}
+
 function AllocationBreakdown({
   positions,
   summary,
@@ -1942,39 +2120,53 @@ function AllocationBreakdown({
   const topHoldings = useMemo(() => {
     return [...positions]
       .sort((a, b) => b.weight - a.weight)
-      .slice(0, 5);
+      .slice(0, 10);
   }, [positions]);
 
+  const holdingsGrid = cn(
+    "grid gap-2 xl:flex-1 xl:auto-rows-[minmax(2.75rem,1fr)]",
+    (isLoading || topHoldings.length > 4) && "xl:grid-cols-2"
+  );
+
+  // Ten where there is room; six on a short laptop screen, so the first view
+  // still fits; five on phones.
+  const rowVisibility = (i: number) =>
+    i >= 6
+      ? "hidden lg:flex xl:hidden xl:[@media(min-height:851px)]:flex"
+      : i >= 5
+        ? "hidden lg:flex"
+        : undefined;
+
+  // Side by side on tablets; stacked in the page's 40% column on desktop.
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    // On desktop the column stretches to the height of the one beside it, and
+    // Top Holdings takes the room, in two columns.
+    <div className="grid grid-cols-1 lg:grid-cols-2 xl:h-full xl:grid-cols-1 xl:grid-rows-[auto_1fr] gap-4">
       {/* Sector Allocation */}
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <PieChart className="w-4 h-4 text-sunset-orange" /> Sector Allocation
-          </CardTitle>
+        <CardHeader className="px-5 pb-2 pt-5">
+          <SectionTitle icon={PieChart} title="Sector Allocation" description="Where the money sits, and how each sector is doing" />
         </CardHeader>
         <CardContent className="space-y-4">
           {isLoading ? (
-            Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-5 w-full" />
-            ))
+            <SectorAllocationSkeleton />
           ) : sectors.length === 0 ? (
             <p className="text-xs text-mist/70">No positions</p>
           ) : (
             <>
-              <div className="grid grid-cols-1 lg:grid-cols-[220px_1fr] gap-4 items-center mt-4">
-                <div className="relative mx-auto h-52 w-52">
+              <div className="grid grid-cols-1 sm:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[160px_minmax(0,1fr)] 2xl:grid-cols-[208px_minmax(0,1fr)] gap-4 items-center mt-2">
+                <div className="relative mx-auto h-52 w-52 xl:h-40 xl:w-40 2xl:h-52 2xl:w-52">
                   <div className="h-full w-full rounded-full bg-snow-peak/[0.025]">
-                    <RechartsPieChart width={208} height={208}>
+                    <ResponsiveContainer width="100%" height="100%">
+                    <RechartsPieChart>
                       <Pie
                         data={donutData}
                         dataKey="weight"
                         nameKey="sector"
                         cx="50%"
                         cy="50%"
-                        innerRadius={65}
-                        outerRadius={98}
+                        innerRadius="63%"
+                        outerRadius="94%"
                         startAngle={90}
                         endAngle={-270}
                         paddingAngle={2}
@@ -1987,12 +2179,13 @@ function AllocationBreakdown({
                         ))}
                       </Pie>
                     </RechartsPieChart>
+                    </ResponsiveContainer>
                   </div>
 
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
                     <p
                       className={cn(
-                        "text-[24px] leading-none font-mono font-bold",
+                        "text-[24px] leading-none font-mono font-bold xl:text-lg 2xl:text-[24px]",
                         centerPerf >= 0 ? "text-bullish" : "text-bearish"
                       )}
                     >
@@ -2003,12 +2196,12 @@ function AllocationBreakdown({
                       <select
                         value={perfMode}
                         onChange={(e) => setPerfMode(e.target.value as "today" | "all")}
-                        className="appearance-none rounded-md ring-1 ring-inset ring-wolf-border/50 bg-wolf-black/80 px-2.5 py-1 pr-7 text-sm text-snow-peak"
+                        className="appearance-none rounded-md ring-1 ring-inset ring-wolf-border/50 bg-wolf-black/80 px-2.5 py-1 pr-7 text-sm text-snow-peak xl:px-2 xl:py-0.5 xl:pr-5 xl:text-xs 2xl:px-2.5 2xl:py-1 2xl:pr-7 2xl:text-sm"
                       >
                         <option value="today">Today</option>
                         <option value="all">All Time</option>
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mist" />
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mist xl:right-1 xl:h-3 xl:w-3 2xl:right-2 2xl:h-3.5 2xl:w-3.5" />
                     </div>
                   </div>
                 </div>
@@ -2018,14 +2211,15 @@ function AllocationBreakdown({
                     const perf = sectorPerformance[sector];
                     const pct = perfMode === "today" ? perf?.todayPct ?? 0 : perf?.allPct ?? 0;
                     return (
-                      <div key={sector} className="flex items-center justify-between rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.025] px-2 py-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className={cn("w-2.5 h-2.5 rounded-sm", getSectorColorClass(sector))} />
-                          <p className="text-xs text-snow-peak">{sector}</p>
+                      <div key={sector} className="flex items-center justify-between gap-2 rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.025] px-2 py-1.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className={cn("h-2.5 w-2.5 shrink-0 rounded-sm", getSectorColorClass(sector))} />
+                          <p className="truncate text-xs text-snow-peak" title={sector}>{sector}</p>
                         </div>
-                        <div className="text-right">
-                          <p className="text-xs font-mono text-sunset-orange">{(weight * 100).toFixed(1)}%</p>
-                          <p className={cn("text-[10px] font-mono", pct >= 0 ? "text-bullish" : "text-bearish")}>
+                        {/* One line where there is room for it, two where not. */}
+                        <div className="shrink-0 text-right min-[1400px]:flex min-[1400px]:flex-row-reverse min-[1400px]:items-baseline min-[1400px]:gap-2">
+                          <p className="font-mono text-xs tabular-nums text-sunset-orange min-[1400px]:w-11">{(weight * 100).toFixed(1)}%</p>
+                          <p className={cn("font-mono text-[10px] tabular-nums", pct >= 0 ? "text-bullish" : "text-bearish")}>
                             {pct >= 0 ? "+" : ""}
                             {formatPercent(pct, 2)}
                           </p>
@@ -2041,47 +2235,44 @@ function AllocationBreakdown({
       </Card>
 
       {/* Top Holdings */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-sunset-orange" /> Top Holdings
-          </CardTitle>
+      <Card className="flex flex-col">
+        <CardHeader className="px-5 pb-2 pt-5">
+          <SectionTitle icon={BarChart3} title="Top Holdings" description="Your largest positions by weight" />
         </CardHeader>
-        <CardContent className="space-y-2 mt-4">
+        <CardContent className="mt-2 flex flex-1 flex-col">
           {isLoading ? (
-            Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className="h-8 w-full" />
-            ))
+            <div className={holdingsGrid}>
+              {Array.from({ length: 10 }).map((_, i) => (
+                <HoldingRowSkeleton key={i} className={rowVisibility(i)} />
+              ))}
+            </div>
           ) : topHoldings.length === 0 ? (
             <p className="text-xs text-mist/70">No positions</p>
           ) : (
-            topHoldings.map((pos) => (
-              <div key={pos.ticker} className="flex items-center gap-3 rounded-lg ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.02] px-2.5 py-2">
-                <TickerLogo
-                  ticker={pos.ticker}
-                  src={pos.profile?.logo_url}
-                  className="w-7 h-7"
-                  imageClassName="rounded-md"
-                  fallbackClassName="rounded-md text-[8px]"
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-snow-peak">{pos.ticker}</p>
-                  <p className="text-[10px] text-mist truncate">{pos.profile?.name}</p>
-                </div>
-                {/* Weight bar */}
-                <div className="w-28 flex items-center gap-2">
-                  <div className="flex-1 h-2 rounded-full bg-wolf-border/40 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-sunset-orange to-golden-hour transition-all"
-                      style={{ width: `${pos.weight * 100}%` }}
-                    />
+            <div className={holdingsGrid}>
+              {topHoldings.map((pos, i) => (
+                <div
+                  key={pos.ticker}
+                  className={cn(
+                    "flex max-h-[4.5rem] min-w-0 items-center gap-2.5 rounded-lg ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.02] px-2.5 py-1.5",
+                    rowVisibility(i)
+                  )}
+                >
+                  <TickerLogo
+                    ticker={pos.ticker}
+                    src={pos.profile?.logo_url}
+                    className="w-7 h-7"
+                    imageClassName="rounded-md"
+                    fallbackClassName="rounded-md text-[8px]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold leading-tight text-snow-peak">{pos.ticker}</p>
+                    <p className="truncate text-[10px] leading-tight text-mist" title={pos.profile?.name}>{pos.profile?.name}</p>
                   </div>
-                  <p className="text-[11px] font-mono text-mist w-10 text-right">
-                    {(pos.weight * 100).toFixed(1)}%
-                  </p>
+                  <p className="shrink-0 font-mono text-xs tabular-nums text-snow-peak/90">{(pos.weight * 100).toFixed(1)}%</p>
                 </div>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </CardContent>
       </Card>
@@ -2102,9 +2293,6 @@ function PortfolioMetrics({
   positions: EnrichedPosition[];
   isLoading: boolean;
 }) {
-  const concentrationRisk = summary.top_holding_weight > 0.25 ? "High" : summary.top_holding_weight > 0.15 ? "Moderate" : "Low";
-  const concentrationColor = concentrationRisk === "High" ? "text-bearish" : concentrationRisk === "Moderate" ? "text-golden-hour" : "text-bullish";
-
   const annualDividendIncome = useMemo(() => {
     return positions.reduce((sum, p) => {
       if (!p.quote || !p.quote.dividend_yield) return sum;
@@ -2123,59 +2311,245 @@ function PortfolioMetrics({
     return { name, weight };
   }, [summary.sector_allocation]);
 
-  const metrics = [
-    { label: "Weighted P/E", value: summary.weighted_pe > 0 ? summary.weighted_pe.toFixed(1) + "x" : "—", icon: BarChart3 },
-    { label: "Weighted Beta", value: summary.weighted_beta > 0 ? summary.weighted_beta.toFixed(2) : "—", icon: Activity },
-    { label: "Div Yield (Wgt)", value: summary.weighted_dividend_yield > 0 ? formatPercent(summary.weighted_dividend_yield, 2) : "—", icon: DollarSign },
-    { label: "Est Annual Income", value: annualDividendIncome > 0 ? formatCurrency(annualDividendIncome, { compact: true }) : "—", icon: TrendingUp },
-    { label: "Concentration Risk", value: concentrationRisk, icon: concentrationRisk === "Low" ? Shield : AlertTriangle, color: concentrationColor, riskTooltip: true },
-    { label: "Positions", value: summary.position_count.toString(), icon: Target },
-    { label: "Realized P&L", value: formatCurrency(summary.realized_gain_loss, { compact: true }), icon: DollarSign, color: glColor(summary.realized_gain_loss) },
-    { label: "Unrealized P&L", value: formatCurrency(summary.unrealized_gain_loss, { compact: true }), icon: Activity, color: glColor(summary.unrealized_gain_loss) },
-  ];
-
+  /* Four questions, each answered by a figure and a picture of it rather
+     than eight bare numbers: how it is priced and how much it swings, what it
+     pays, how concentrated it is, and what has been made so far. */
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm flex items-center gap-2">
-          <Info className="w-4 h-4 text-sunset-orange" /> Portfolio Metrics
-        </CardTitle>
+      <CardHeader className="px-5 pb-2 pt-5">
+        <SectionTitle icon={Info} title="Portfolio Metrics" description="Valuation, income and risk, weighted by position size" />
       </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-          {metrics.map((m) => (
-            <div key={m.label} className="rounded-lg ring-1 ring-inset ring-wolf-border/35 bg-snow-peak/[0.02] px-3 py-2.5">
-              {isLoading ? (
-                <Skeleton className="h-8 w-full" />
-              ) : (
-                <>
-                  <div className="flex items-center gap-1.5 mb-1">
-                    <m.icon className="w-3.5 h-3.5 text-mist/75" />
-                    <p className="text-[10px] uppercase tracking-wide text-mist">{m.label}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <p className={cn("text-base font-semibold font-mono", m.color ?? "text-snow-peak")}>
-                      {m.value}
-                    </p>
-                    {"riskTooltip" in m && m.riskTooltip && concentrationRisk !== "Low" && (
-                      <div className="relative group/risk">
-                        <Info className="w-3 h-3 text-mist/60 cursor-help" />
-                        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 px-3 py-2 rounded-lg bg-wolf-black ring-1 ring-inset ring-wolf-border/50 shadow-xl opacity-0 pointer-events-none group-hover/risk:opacity-100 group-hover/risk:pointer-events-auto transition-opacity z-50">
-                          <p className="text-[11px] text-mist leading-relaxed">
-                            {topHolding?.ticker ?? "Top position"} represents <span className="text-snow-peak font-medium">{((topHolding?.weight ?? 0) * 100).toFixed(1)}%</span> of your portfolio. {topSector?.name ?? "Top sector"} is <span className="text-snow-peak font-medium">{((topSector?.weight ?? 0) * 100).toFixed(1)}%</span> of allocation.
-                          </p>
-                          <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px w-0 h-0 border-x-4 border-x-transparent border-t-4 border-t-wolf-border/50" />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          ))}
+      <CardContent className="px-5 pb-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {isLoading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="space-y-3 rounded-xl px-4 py-3.5 ring-1 ring-inset ring-wolf-border/30">
+                <Skeleton shape="line" className="h-2.5 w-24" />
+                <Skeleton shape="line" className="h-5 w-20" />
+                <Skeleton shape="line" className="h-1.5 w-full" />
+              </div>
+            ))
+          ) : (
+            <>
+              <ValuationTile pe={summary.weighted_pe} beta={summary.weighted_beta} />
+              <IncomeTile yieldPct={summary.weighted_dividend_yield} annual={annualDividendIncome} />
+              <ConcentrationTile
+                holding={topHolding ? { name: topHolding.ticker, weight: topHolding.weight } : null}
+                sector={topSector}
+                count={summary.position_count}
+              />
+              <GainsTile realized={summary.realized_gain_loss} unrealized={summary.unrealized_gain_loss} />
+            </>
+          )}
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function MetricTile({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-xl bg-snow-peak/[0.02] px-4 py-3.5 ring-1 ring-inset ring-wolf-border/30">
+      <h3 className="mb-3 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-mist">
+        <Icon className="h-3.5 w-3.5 text-mist/70" />
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/** Weighted P/E with its earnings yield, and beta on a scale with the market marked at 1. */
+function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
+  const BETA_MAX = 2.5;
+  const betaPos = Math.min(Math.max(beta, 0), BETA_MAX) / BETA_MAX;
+  const marketPos = 1 / BETA_MAX;
+  const betaNote =
+    beta <= 0
+      ? "No beta for these positions yet."
+      : Math.abs(beta - 1) < 0.05
+        ? "Moves in step with the market."
+        : beta > 1
+          ? `Moves about ${Math.round((beta - 1) * 100)}% more than the market.`
+          : `Moves about ${Math.round((1 - beta) * 100)}% less than the market.`;
+
+  return (
+    <MetricTile icon={BarChart3} title="Valuation & swing">
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <p className="text-[11px] text-mist">Weighted P/E</p>
+          <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-snow-peak">{pe > 0 ? `${pe.toFixed(1)}x` : "—"}</p>
+          {pe > 0 ? <p className="text-[11px] text-mist/70">{(100 / pe).toFixed(1)}% earnings yield</p> : null}
+        </div>
+        <div>
+          <p className="text-[11px] text-mist">Weighted beta</p>
+          <p className={cn("mt-0.5 font-mono text-xl font-semibold tabular-nums", beta > 1.2 ? "text-golden-hour" : "text-snow-peak")}>
+            {beta > 0 ? beta.toFixed(2) : "—"}
+          </p>
+        </div>
+      </div>
+      {beta > 0 ? (
+        <div className="mt-3">
+          <div className="relative h-1.5 rounded-full bg-gradient-to-r from-glacier/35 via-snow-peak/15 to-golden-hour/45">
+            <span
+              className="absolute -top-1 h-3.5 w-px bg-mist/70"
+              style={{ left: `${marketPos * 100}%` }}
+              aria-hidden
+            />
+            <span
+              className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-snow-peak ring-2 ring-wolf-surface"
+              style={{ left: `${betaPos * 100}%` }}
+              aria-hidden
+            />
+          </div>
+          <div className="relative mt-1 h-3 text-[9.5px] text-mist/60">
+            <span className="absolute left-0">Calmer</span>
+            <span className="absolute -translate-x-1/2" style={{ left: `${marketPos * 100}%` }}>Market</span>
+            <span className="absolute right-0">Wilder</span>
+          </div>
+        </div>
+      ) : null}
+      <p className="mt-2 text-[11px] leading-snug text-mist/75">{betaNote}</p>
+    </MetricTile>
+  );
+}
+
+/** Weighted dividend yield, and what it pays in a year and a month. */
+function IncomeTile({ yieldPct, annual }: { yieldPct: number; annual: number }) {
+  return (
+    <MetricTile icon={DollarSign} title="Income">
+      <div className="flex items-baseline gap-2">
+        <p className="font-mono text-xl font-semibold tabular-nums text-bullish">
+          {annual > 0 ? formatCurrency(annual, { compact: annual >= 10_000 }) : "—"}
+        </p>
+        <p className="text-[11px] text-mist">a year in dividends</p>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <div className="rounded-lg bg-snow-peak/[0.03] px-3 py-2">
+          <p className="text-[10px] text-mist">Yield, weighted</p>
+          <p className="font-mono text-sm font-semibold tabular-nums text-snow-peak">
+            {yieldPct > 0 ? formatPercent(yieldPct, 2) : "—"}
+          </p>
+        </div>
+        <div className="rounded-lg bg-snow-peak/[0.03] px-3 py-2">
+          <p className="text-[10px] text-mist">A month, on average</p>
+          <p className="font-mono text-sm font-semibold tabular-nums text-snow-peak">
+            {annual > 0 ? formatCurrency(annual / 12) : "—"}
+          </p>
+        </div>
+      </div>
+      <p className="mt-2 text-[11px] leading-snug text-mist/75">
+        {annual > 0 ? "At today's yields, before tax." : "None of these positions pays a dividend."}
+      </p>
+    </MetricTile>
+  );
+}
+
+/** The largest position and sector as bars, against the lines where concentration starts to matter. */
+function ConcentrationTile({
+  holding,
+  sector,
+  count,
+}: {
+  holding: { name: string; weight: number } | null;
+  sector: { name: string; weight: number } | null;
+  count: number;
+}) {
+  const w = holding?.weight ?? 0;
+  // The page's own thresholds: above 15% a position is a moderate risk, above 25% a high one.
+  const level = w > 0.25 ? "High" : w > 0.15 ? "Moderate" : "Low";
+  const tone =
+    level === "High"
+      ? "bg-bearish/12 text-bearish ring-bearish/30"
+      : level === "Moderate"
+        ? "bg-golden-hour/12 text-golden-hour ring-golden-hour/30"
+        : "bg-bullish/12 text-bullish ring-bullish/30";
+  const bar = level === "High" ? "bg-bearish" : level === "Moderate" ? "bg-golden-hour" : "bg-bullish";
+
+  return (
+    <MetricTile icon={level === "Low" ? Shield : AlertTriangle} title="Concentration">
+      <div className="flex items-center justify-between">
+        <span className={cn("rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset", tone)}>{level} risk</span>
+        <span className="text-[11px] text-mist">
+          <span className="font-mono text-snow-peak">{count}</span> position{count === 1 ? "" : "s"}
+        </span>
+      </div>
+      <div className="mt-3 space-y-2.5">
+        <ShareBar label={holding ? `Largest position · ${holding.name}` : "Largest position"} value={w} barClass={bar} marks={[0.15, 0.25]} />
+        <ShareBar
+          label={sector ? `Largest sector · ${sector.name}` : "Largest sector"}
+          value={sector?.weight ?? 0}
+          barClass="bg-snow-peak/50"
+        />
+      </div>
+    </MetricTile>
+  );
+}
+
+function ShareBar({ label, value, barClass, marks = [] }: { label: string; value: number; barClass: string; marks?: number[] }) {
+  return (
+    <div>
+      <div className="mb-1 flex items-baseline justify-between gap-2 text-[11px]">
+        <span className="truncate text-mist">{label}</span>
+        <span className="shrink-0 font-mono tabular-nums text-snow-peak">{(value * 100).toFixed(1)}%</span>
+      </div>
+      <div className="relative h-1.5 rounded-full bg-snow-peak/[0.06]">
+        <div className={cn("h-full rounded-full", barClass)} style={{ width: `${Math.min(value, 1) * 100}%` }} />
+        {marks.map((m) => (
+          <span key={m} className="absolute -top-0.5 h-2.5 w-px bg-mist/50" style={{ left: `${m * 100}%` }} aria-hidden />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Realised and unrealised P&L as two bars on one scale, and their total. */
+function GainsTile({ realized, unrealized }: { realized: number; unrealized: number }) {
+  const total = realized + unrealized;
+  const max = Math.max(Math.abs(realized), Math.abs(unrealized), 1);
+  const rows = [
+    { label: "Realized", hint: "locked in by sales", value: realized },
+    { label: "Unrealized", hint: "still on paper", value: unrealized },
+  ];
+  return (
+    <MetricTile icon={Activity} title="Gains">
+      <div className="flex items-baseline gap-2">
+        <p className={cn("font-mono text-xl font-semibold tabular-nums", glColor(total))}>
+          {total >= 0 ? "+" : ""}
+          {formatCurrency(total, { compact: Math.abs(total) >= 10_000 })}
+        </p>
+        <p className="text-[11px] text-mist">in total</p>
+      </div>
+      <div className="mt-3 space-y-2.5">
+        {rows.map((r) => (
+          <div key={r.label}>
+            <div className="mb-1 flex items-baseline justify-between gap-2 text-[11px]">
+              <span className="text-mist">
+                {r.label} <span className="text-mist/55">· {r.hint}</span>
+              </span>
+              <span className={cn("font-mono tabular-nums", glColor(r.value))}>
+                {r.value >= 0 ? "+" : ""}
+                {formatCurrency(r.value, { compact: Math.abs(r.value) >= 10_000 })}
+              </span>
+            </div>
+            <div className="h-1.5 rounded-full bg-snow-peak/[0.06]">
+              <div
+                className={cn("h-full rounded-full", r.value >= 0 ? "bg-bullish/80" : "bg-bearish/80")}
+                style={{ width: `${(Math.abs(r.value) / max) * 100}%` }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    </MetricTile>
   );
 }
 
@@ -2322,8 +2696,18 @@ function PositionTable({
             Array.from({ length: 5 }).map((_, i) => (
               <tr key={i} className="border-b border-wolf-border/20">
                 {Array.from({ length: columns.length + 1 }).map((__, j) => (
-                  <td key={j} className="py-2.5 px-2">
-                    <Skeleton className="h-4 w-full" />
+                  <td key={j} className="py-3 px-2">
+                    {j === 0 ? (
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-7 w-7 shrink-0 rounded-[4px]" />
+                        <div className="space-y-1.5">
+                          <Skeleton shape="line" className="h-3 w-12" />
+                          <Skeleton shape="line" className="h-2 w-20" />
+                        </div>
+                      </div>
+                    ) : j === columns.length ? null : (
+                      <Skeleton shape="line" className={cn("ml-auto h-3", ["w-14", "w-10", "w-16", "w-12"][(i + j) % 4])} />
+                    )}
                   </td>
                 ))}
               </tr>
@@ -2800,217 +3184,6 @@ function PortfolioSelector({
         </div>
       )}
     </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════
-// ADVANCED ANALYTICS SECTION
-// ───────────────────────────────────────────────────────
-// Wraps the 4 new analytics cards in a tabbed shell so the
-// page stays scannable. The tabs avoid stacking 4 heavy
-// charts vertically (which would push the positions table
-// out of the fold on most screens).
-// ═══════════════════════════════════════════════════════
-
-type AnalyticsTab = "risk" | "correlation" | "whatif" | "rebalance";
-
-/**
- * One analytics panel, kept in the tree whether or not it is the one showing.
- *
- * `hidden` rather than a conditional render: the panel keeps its state and its
- * warmed queries, so coming back is instant instead of a rebuild. Charts
- * inside measure themselves through a ResizeObserver, which fires again when
- * the panel returns to the layout, so they pick their size back up on their
- * own. The fade is short and opacity-only - the content is already laid out,
- * and this only has to say "something replaced what was here".
- */
-/**
- * What each check-up view is for, in plain language.
- *
- * `question` is what the view answers; `reading` is how to interpret it,
- * including which direction is good - a number with no sense of "higher is
- * better" is not information a beginner can act on.
- */
-const ANALYTICS_GUIDE: Record<AnalyticsTab, { question: string; reading: string }> = {
-  risk: {
-    question: "How rough has the ride been, and was the return worth it?",
-    reading:
-      "Volatility is how much the value swings month to month. Max drawdown is the deepest fall from a peak - the worst stretch you would have had to sit through. Sharpe puts the two together: it asks how much return you were paid per unit of that discomfort, so higher is better.",
-  },
-  correlation: {
-    question: "Do your holdings move as one, or independently?",
-    reading:
-      "Each square scores how closely two positions move together, from +1 (in lockstep) to -1 (opposite). Owning ten names that all score near +1 is closer to one large bet than to a diversified portfolio - the cooler the grid, the more genuinely spread your risk is.",
-  },
-  whatif: {
-    question: "What would a trade do to this portfolio before you place it?",
-    reading:
-      "Draft a buy or a sell and see the result on your position sizes and sector mix. Nothing here touches the real portfolio - it is a sketchpad for checking whether a trade concentrates you further or actually balances things out.",
-  },
-  rebalance: {
-    question: "Where has the portfolio drifted from what you intended?",
-    reading:
-      "Winners quietly grow into a larger share of the portfolio than you chose, and losers shrink. This compares where each position sits now against its target weight and lists the trades that would close the gap.",
-  },
-};
-
-function AnalyticsPanel({
-  active,
-  children,
-}: {
-  active: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div hidden={!active} className={active ? "insight-enter" : undefined}>
-      {children}
-    </div>
-  );
-}
-
-function AdvancedAnalyticsSection({
-  positions,
-  summary,
-  transactionHistory,
-  isLoading,
-}: {
-  positions: EnrichedPosition[];
-  summary: PortfolioSummary;
-  transactionHistory: PortfolioTransaction[];
-  isLoading: boolean;
-}) {
-  const [tab, setTab] = useState<AnalyticsTab>("risk");
-
-  // Every one of these panels holds work the user did: draft trades in
-  // What-If, target weights in Rebalance, a chosen window in Correlation.
-  // Unmounting on each switch threw all of it away, so glancing at another
-  // tab and coming back meant starting over - and it paid for the panel's
-  // whole first render again on the way back. Panels are kept alive once
-  // visited and hidden with CSS instead, so a switch is a repaint rather than
-  // a rebuild. Nothing is mounted before it is first asked for, so the initial
-  // load still only pays for one.
-  const [visited, setVisited] = useState<ReadonlySet<AnalyticsTab>>(
-    () => new Set<AnalyticsTab>(["risk"])
-  );
-
-  // Switching tabs used to yank the page upwards. The panels are very
-  // different heights, so moving from a tall one to a short one shrank the
-  // whole document; the browser then clamped the scroll position to the new,
-  // shorter page and the view slid up on its own. Nothing was scrolling - the
-  // ground was moving.
-  //
-  // So the content box never shrinks below the tallest panel seen: the
-  // document keeps its length across a switch and the scroll position has no
-  // reason to move. It buys stability with some empty space under the shorter
-  // panels, which is the better trade for a control the user clicks between
-  // repeatedly while reading.
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [reservedHeight, setReservedHeight] = useState(0);
-
-  useLayoutEffect(() => {
-    const node = contentRef.current;
-    if (!node) return;
-
-    const sync = () => {
-      const height = node.offsetHeight;
-      setReservedHeight((previous) => (height > previous ? height : previous));
-    };
-
-    sync();
-    // Panels grow as their data arrives, so one measurement at switch time is
-    // not enough to know how tall this card really gets.
-    const observer = new ResizeObserver(sync);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [tab]);
-
-  // Recorded on the switch itself rather than in an effect watching `tab`:
-  // the two always change together, so an effect only adds a second render.
-  const selectTab = (next: AnalyticsTab) => {
-    setTab(next);
-    setVisited((previous) => {
-      if (previous.has(next)) return previous;
-      const updated = new Set(previous);
-      updated.add(next);
-      return updated;
-    });
-  };
-
-  const tabs = [
-    { key: "risk" as const, label: "Risk & Return", icon: <Shield className="h-3 w-3" /> },
-    { key: "correlation" as const, label: "Correlation", icon: <BarChart3 className="h-3 w-3" /> },
-    { key: "whatif" as const, label: "What-If", icon: <Activity className="h-3 w-3" /> },
-    { key: "rebalance" as const, label: "Rebalance", icon: <ArrowUpDown className="h-3 w-3" /> },
-  ];
-
-  const guide = ANALYTICS_GUIDE[tab];
-
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <Activity className="h-4 w-4 text-sunset-orange" />
-              Portfolio Check-Up
-            </CardTitle>
-            <p className="mt-0.5 text-[11px] text-mist/80">
-              Four ways to see whether this portfolio is built the way you think it is.
-            </p>
-          </div>
-          <SegmentedTabs
-            items={tabs}
-            value={tab}
-            onChange={selectTab}
-            ariaLabel="Portfolio check-up view"
-            size="sm"
-          />
-        </div>
-
-        {/* The tab labels are the industry's words, and they stay - renaming
-            them would leave an experienced user hunting for the view they
-            know. What was missing is the sentence underneath: what question
-            this view answers, and how to read the answer. That is the part a
-            first-time investor cannot infer from the word "Correlation". */}
-        <div className="mt-3 rounded-lg bg-snow-peak/[0.025] px-3 py-2.5 ring-1 ring-inset ring-wolf-border/35">
-          <p className="text-xs font-medium text-snow-peak">{guide.question}</p>
-          <p className="mt-1 text-[11px] leading-relaxed text-mist/85">{guide.reading}</p>
-        </div>
-      </CardHeader>
-      <CardContent
-        ref={contentRef}
-        className="pt-2"
-        style={reservedHeight > 0 ? { minHeight: reservedHeight } : undefined}
-      >
-        {visited.has("risk") ? (
-          <AnalyticsPanel active={tab === "risk"}>
-            <RiskMetricsPanel
-              positions={positions}
-              transactionHistory={transactionHistory}
-              isLoading={isLoading}
-            />
-          </AnalyticsPanel>
-        ) : null}
-        {visited.has("correlation") ? (
-          <AnalyticsPanel active={tab === "correlation"}>
-            <CorrelationHeatmap positions={positions} />
-          </AnalyticsPanel>
-        ) : null}
-        {visited.has("whatif") ? (
-          <AnalyticsPanel active={tab === "whatif"}>
-            <WhatIfSimulator positions={positions} summary={summary} />
-          </AnalyticsPanel>
-        ) : null}
-        {visited.has("rebalance") ? (
-          <AnalyticsPanel active={tab === "rebalance"}>
-            <RebalanceAdvisor
-              positions={positions}
-              totalMarketValue={summary.total_market_value}
-            />
-          </AnalyticsPanel>
-        ) : null}
-      </CardContent>
-    </Card>
   );
 }
 
@@ -3523,8 +3696,10 @@ export default function PortfoliosPage() {
     return <PortfolioLockedState />;
   }
 
+  const loadingCount = portfolio.activePortfolio?.positions.length ?? 0;
+
   return (
-    <div className="space-y-4 sm:space-y-6 w-full">
+    <div className="skeleton-wave space-y-4 sm:space-y-6 w-full">
       {/* ── Header ── */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -3533,9 +3708,19 @@ export default function PortfoliosPage() {
           </div>
           <div>
             <h1 className="text-xl font-bold tracking-tight text-snow-peak">Portfolio Tracker</h1>
-            <p className="text-xs text-mist mt-0.5">
-              Track positions, P&L, allocation and risk metrics
+            {/* While prices load, the line under the title says what the page
+                is waiting for, and a thin bar keeps moving: a wait that
+                explains itself feels shorter than a silent one. */}
+            <p className="text-xs text-mist mt-0.5" aria-live="polite">
+              {portfolio.isLoading && loadingCount > 0
+                ? `Fetching live prices for ${loadingCount} position${loadingCount === 1 ? "" : "s"}…`
+                : "Track positions, P&L, allocation and risk metrics"}
             </p>
+            {portfolio.isLoading ? (
+              <div className="mt-1.5 h-0.5 w-40 overflow-hidden rounded-full bg-wolf-border/40" aria-hidden>
+                <div className="h-full w-1/3 rounded-full bg-sunset-orange/70 animate-huntr-sweep motion-reduce:w-full motion-reduce:animate-none motion-reduce:bg-sunset-orange/30" />
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -3557,40 +3742,45 @@ export default function PortfoliosPage() {
           read as an order of importance, short enough that nobody waits on
           it. Each section owns its delay so the sequence survives one of them
           being hidden. */}
-      <div className="insight-enter" style={enterDelay(0)}>
-        <PortfolioEvolutionChart
-          positions={portfolio.positions}
-          transactionHistory={portfolio.transactionHistory}
-        />
-      </div>
+      {/* 60/40: the line and its figures on the left, what the book is made of
+          on the right. On desktop the two columns end level and together fill
+          the first screen: the chart takes the spare height on one side, the
+          holdings on the other. 13rem is what the top bar, the title and the
+          margins use; past 54rem the chart would only grow, so it stops. */}
+      <div className="grid grid-cols-1 gap-4 xl:min-h-[min(calc(100dvh-13rem),54rem)] xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="insight-enter flex flex-col xl:flex-1" style={enterDelay(0)}>
+            <PortfolioEvolutionChart
+              positions={portfolio.positions}
+              transactionHistory={portfolio.transactionHistory}
+            />
+          </div>
+          <div className="insight-enter" style={enterDelay(50)}>
+            <SummaryKPIs
+              summary={portfolio.summary}
+              isLoading={portfolio.isLoading}
+              cash={portfolio.cash}
+              showCash={portfolio.showCash}
+              onCashChange={portfolio.setCash}
+            />
+          </div>
+        </div>
 
-      <div className="insight-enter" style={enterDelay(50)}>
-        <SummaryKPIs summary={portfolio.summary} isLoading={portfolio.isLoading} />
-      </div>
-
-      {/* ── Allocation & Top Holdings ── */}
-      <div className="insight-enter" style={enterDelay(100)}>
-        <AllocationBreakdown
-          positions={portfolio.positions}
-          summary={portfolio.summary}
-          isLoading={portfolio.isLoading}
-        />
-      </div>
-
-      {/* ── Portfolio Metrics ── */}
-      <div className="insight-enter" style={enterDelay(150)}>
-        <PortfolioMetrics
-          summary={portfolio.summary}
-          positions={portfolio.positions}
-          isLoading={portfolio.isLoading}
-        />
+        {/* ── Allocation & Top Holdings ── */}
+        <div className="insight-enter min-w-0" style={enterDelay(100)}>
+          <AllocationBreakdown
+            positions={portfolio.positions}
+            summary={portfolio.summary}
+            isLoading={portfolio.isLoading}
+          />
+        </div>
       </div>
 
       {/* ── Positions ── */}
       <Card className="insight-enter" style={enterDelay(200)}>
         <CardContent className="p-0">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-wolf-border/30 px-3 sm:px-4 py-3">
-            <p className="text-sm font-semibold text-snow-peak">
+            <p className="text-[17px] font-semibold tracking-[-0.015em] text-snow-peak">
               {contentView === "transactions"
                 ? `Transactions (${portfolio.transactionHistory.length})`
                 : contentView === "watchlist"
@@ -3648,7 +3838,7 @@ export default function PortfoliosPage() {
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mist" />
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mist xl:right-1 xl:h-3 xl:w-3 2xl:right-2 2xl:h-3.5 2xl:w-3.5" />
                     </div>
                   ) : null}
                 </>
@@ -3930,15 +4120,19 @@ export default function PortfoliosPage() {
         </CardContent>
       </Card>
 
-      {/* ── Advanced Analytics ── */}
+      {/* ── Portfolio Metrics ── */}
+      <div className="insight-enter" style={enterDelay(225)}>
+        <PortfolioMetrics
+          summary={portfolio.summary}
+          positions={portfolio.positions}
+          isLoading={portfolio.isLoading}
+        />
+      </div>
+
+      {/* ── How the positions move together ── */}
       {portfolio.positions.length > 0 ? (
         <div className="insight-enter" style={enterDelay(250)}>
-          <AdvancedAnalyticsSection
-            positions={portfolio.positions}
-            summary={portfolio.summary}
-            transactionHistory={portfolio.transactionHistory}
-            isLoading={portfolio.isLoading}
-          />
+          <PortfolioCorrelation positions={portfolio.positions} />
         </div>
       ) : null}
 

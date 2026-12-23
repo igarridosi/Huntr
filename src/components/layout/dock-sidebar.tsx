@@ -124,7 +124,15 @@ export function DockSidebar({ expanded, onExpandedChange, onSearchClick }: DockS
         <Hairline />
 
         {/* ---- Sections ---- */}
-        <nav className="scroll-quiet flex-1 overflow-y-auto overflow-x-hidden px-2 py-2">
+        {/* Closed, no scrollbar: Chrome takes its width out of the rail, which
+            left the rows narrower than their icons and the mark off-centre.
+            The rail still scrolls when the window is short. */}
+        <nav
+          className={cn(
+            "flex-1 overflow-y-auto overflow-x-hidden px-2 py-2",
+            expanded ? "scroll-quiet" : "[scrollbar-width:none]! [&::-webkit-scrollbar]:hidden"
+          )}
+        >
           <SectionLabel expanded={expanded}>Platform</SectionLabel>
           <ul className="space-y-0.5">
             {mainNav.map((item) => {

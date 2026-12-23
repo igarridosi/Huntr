@@ -448,6 +448,59 @@ select optgroup {
   animation: price-ghost 1.6s ease-in-out infinite;
 }
 
+/* The light along the ghost line: the brighter copy is seen only through a
+ * soft window that travels left to right, then pauses before the next pass.
+ * Linear while it travels, so it reads as one steady sweep. */
+@keyframes price-ghost-sheen {
+  0%        { mask-position: -45% 0; -webkit-mask-position: -45% 0; }
+  70%, 100% { mask-position: 145% 0; -webkit-mask-position: 145% 0; }
+}
+
+.price-ghost-sheen {
+  mask-image: linear-gradient(90deg, transparent 0%, #000 50%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 50%, transparent 100%);
+  mask-size: 30% 100%;
+  -webkit-mask-size: 30% 100%;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  animation: price-ghost-sheen 2.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .price-ghost-sheen { display: none; }
+}
+
+/* ─── Loading: one wave across a page's skeletons ───────────────────────────
+ * Inside `.skeleton-wave`, every skeleton shares a single highlight fixed to
+ * the viewport, so the whole page shimmers as one sweep instead of dozens of
+ * blocks pulsing out of step. It reads as one thing loading, not many
+ * things failing to. Reduced motion keeps the shapes and drops the sweep. */
+@keyframes skeleton-wave {
+  from { background-position: -50vw 0; }
+  to   { background-position: 150vw 0; }
+}
+
+.skeleton-wave [data-skeleton] {
+  animation: skeleton-wave 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  background-color: color-mix(in srgb, var(--color-wolf-border) 38%, transparent);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-snow-peak) 7%, transparent) 50%,
+    transparent 100%
+  );
+  background-size: 50vw 100%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-wave [data-skeleton] {
+    animation: none;
+    background-image: none;
+  }
+}
+
 /* News preview (Insights), a native <dialog>. Opened now and then, so a
  * standard entrance: the panel rises 8px and settles from 98% while it fades
  * in (220ms), and leaves faster than it came (160ms), back the way it came.

@@ -27,6 +27,10 @@ export interface Portfolio {
   transaction_history: PortfolioTransaction[];
   created_at: string;       // ISO date
   realized_gain_loss: number;
+  /** Uninvested cash the user keeps beside the positions, in USD. */
+  cash?: number;
+  /** Whether the page shows the cash. Off until the user turns it on. */
+  show_cash?: boolean;
 }
 
 export interface PortfolioStore {
