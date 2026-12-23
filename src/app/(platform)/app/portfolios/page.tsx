@@ -78,6 +78,7 @@ import { PortfolioCorrelation } from "@/components/portfolio/portfolio-correlati
 import { PriceGhost } from "@/components/stock/price-ghost";
 import { SectionTitle } from "@/components/portfolio/section-title";
 import { usePortfolio } from "@/hooks/use-portfolio";
+import { currentHoldings, myReturn, unexplainedShares, type EvolutionPoint } from "@/lib/portfolio/evolution";
 import { sectorGroups } from "@/lib/portfolio/sectors";
 import { useWatchlist } from "@/hooks/use-watchlist";
 import { useBatchDailyHistory, useBatchPeriodPerformance, useSearch } from "@/hooks/use-stock-data";
@@ -122,6 +123,27 @@ const RANGE_ITEMS = [
   { key: "1Y" as const, label: "1Y" },
   { key: "ALL" as const, label: "ALL" },
 ];
+const HOLDINGS_RANGE_ITEMS = RANGE_ITEMS.filter((item) => item.key !== "ALL");
+
+/** What the evolution chart compares with the S&P 500. */
+type EvolutionMode = "return" | "holdings";
+const EVOLUTION_MODES: Record<EvolutionMode, { label: string; description: string }> = {
+  holdings: { label: "Current holdings", description: "How today\u2019s holdings would have done. Not your actual return." },
+  return: { label: "My return", description: "Time-weighted return, net of deposits and withdrawals" },
+};
+const EVOLUTION_MODE_ITEMS = (["holdings", "return"] as const).map((key) => ({ key, label: EVOLUTION_MODES[key].label }));
+const BENCHMARK = "SPY";
+
+/** "AAPL, KO and 3 more": a warning, not an inventory. */
+function tickerList(tickers: string[], shown = 4): string {
+  return tickers.length <= shown + 1
+    ? tickers.join(", ")
+    : `${tickers.slice(0, shown).join(", ")} and ${tickers.length - shown} more`;
+}
+
+const formatDay = (isoDate: string) =>
+  new Date(`${isoDate}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
 type ContentView = "positions" | "transactions" | "watchlist" | "dipfinder";
 type QuickFilter =
   | "all"
@@ -490,13 +512,27 @@ function EditPositionDialog({
 // ═══════════════════════════════════════════════════════
 
 function PortfolioEvolutionChart({
+  portfolioId,
   positions,
   transactionHistory,
+  isLoading: isPortfolioLoading,
 }: {
+  portfolioId: string;
   positions: EnrichedPosition[];
+  isLoading: boolean;
   transactionHistory: PortfolioTransaction[];
 }) {
-  const [range, setRange] = useState<PerformanceRange>("YTD");
+  // The mode is chosen per portfolio: until the user picks one, it is their
+  // own return if there are operations to work it out from.
+  const [choice, setChoice] = useState<{ portfolioId: string; mode: EvolutionMode } | null>(null);
+  const hasOperations = transactionHistory.length > 0;
+  const mode = choice?.portfolioId === portfolioId ? choice.mode : hasOperations ? "return" : "holdings";
+  const setMode = (next: EvolutionMode) => setChoice({ portfolioId, mode: next });
+
+  // Ten years of today's holdings says little about the holdings, so that
+  // range is only for the user's own return.
+  const [chosenRange, setRange] = useState<PerformanceRange>("YTD");
+  const range = mode === "holdings" && chosenRange === "ALL" ? "1Y" : chosenRange;
   const [compareBenchmark, setCompareBenchmark] = useState(true);
   const prefersReducedMotion = usePrefersReducedMotion();
   // Long enough to read as a sweep, short enough never to delay reading the
@@ -505,289 +541,39 @@ function PortfolioEvolutionChart({
   const c = useChartColors();
 
   const tickers = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...positions.map((p) => p.ticker.toUpperCase()),
-          ...transactionHistory.map((tx) => tx.ticker.toUpperCase()),
-        ])
-      ),
-    [positions, transactionHistory]
-  );
-  const benchmarkTicker = "SPY";
-
-  const { data: historyByTicker = {}, isLoading } = useBatchDailyHistory(
-    [...tickers, benchmarkTicker],
-    range,
-    tickers.length > 0
+    () => Array.from(new Set((mode === "return" ? transactionHistory : positions).map((x) => x.ticker.toUpperCase()))),
+    [mode, positions, transactionHistory]
   );
 
-  const chartData = useMemo(() => {
-    if (tickers.length === 0) return [];
+  const { data: historyByTicker, isLoading: isHistoryLoading } = useBatchDailyHistory([...tickers, BENCHMARK], range, tickers.length > 0);
+  const isLoading = isPortfolioLoading || isHistoryLoading;
 
-    const toIsoDate = (rawDate: string) => {
-      const parsed = new Date(rawDate);
-      return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().slice(0, 10);
-    };
+  const { points: chartData, missing } = useMemo(() => {
+    const history = historyByTicker ?? {};
+    return mode === "return"
+      ? myReturn(positions, transactionHistory, history, history[BENCHMARK], range === "ALL")
+      : currentHoldings(positions, history, history[BENCHMARK]);
+  }, [historyByTicker, mode, positions, range, transactionHistory]);
 
-    const baseEvents = transactionHistory.length > 0
-      ? transactionHistory
-      : positions.map((p) => ({
-          id: `fallback-${p.ticker}`,
-          ticker: p.ticker,
-          side: "buy" as const,
-          shares: p.shares,
-          price: p.avg_cost,
-          executed_at: p.added_at,
-          realized_gain_loss: 0,
-        }));
+  // Null when there is nothing to say, which is not the same as 0%.
+  const last = chartData.at(-1);
+  const portfolioReturn = last?.portfolioPct ?? null;
+  const benchmarkReturn = last?.benchmarkPct ?? null;
 
-    // Repair incomplete histories (common on migrated/localStorage portfolios)
-    // so reconstructed shares match current live positions in all environments.
-    const netSharesByTicker = new Map<string, number>();
-    for (const tx of baseEvents) {
-      const ticker = tx.ticker.toUpperCase();
-      const current = netSharesByTicker.get(ticker) ?? 0;
-      const delta = tx.side === "buy" ? tx.shares : -tx.shares;
-      netSharesByTicker.set(ticker, current + delta);
-    }
-
-    const syntheticAdjustments = positions
-      .map((position) => {
-        const ticker = position.ticker.toUpperCase();
-        const net = netSharesByTicker.get(ticker) ?? 0;
-        const diff = position.shares - net;
-
-        if (Math.abs(diff) <= 1e-9) return null;
-
-        return {
-          id: `synthetic-adjust-${ticker}`,
-          ticker,
-          side: diff > 0 ? ("buy" as const) : ("sell" as const),
-          shares: Math.abs(diff),
-          price: position.avg_cost,
-          executed_at: toIsoDate(position.added_at) ? position.added_at : new Date().toISOString(),
-          realized_gain_loss: 0,
-        };
-      })
-      .filter((tx): tx is NonNullable<typeof tx> => tx !== null);
-
-    const txEvents = [...baseEvents, ...syntheticAdjustments]
-      .map((tx) => {
-        return {
-          ...tx,
-          isoDate: toIsoDate(tx.executed_at),
-        };
-      })
-      .filter((tx) => tx.isoDate.length > 0)
-      .sort((a, b) => {
-        const byDate = a.isoDate.localeCompare(b.isoDate);
-        if (byDate !== 0) return byDate;
-        if (a.side === b.side) return 0;
-        return a.side === "buy" ? -1 : 1;
-      });
-
-    const dates = new Set<string>();
-    const closesByTicker = new Map<string, Map<string, number>>();
-
-    for (const ticker of tickers) {
-      const rows = historyByTicker[ticker] ?? [];
-      if (rows.length < 2) continue;
-
-      const closeMap = new Map<string, number>();
-      rows.forEach((row) => {
-        if (Number.isFinite(row.close) && row.close > 0) {
-          closeMap.set(row.date, row.close);
-          dates.add(row.date);
-        }
-      });
-
-      if (closeMap.size > 1) {
-        closesByTicker.set(ticker, closeMap);
-      }
-    }
-
-    const tickersWithHistory = new Set(closesByTicker.keys());
-
-    const benchmarkRows = historyByTicker[benchmarkTicker] ?? [];
-    const benchmarkCloseMap = new Map<string, number>();
-    benchmarkRows.forEach((row) => {
-      if (Number.isFinite(row.close) && row.close > 0) {
-        benchmarkCloseMap.set(row.date, row.close);
-        dates.add(row.date);
-      }
-    });
-
-    const orderedDates = Array.from(dates).sort((a, b) => a.localeCompare(b));
-    if (orderedDates.length < 2) return [];
-
-    const allStartDate = (() => {
-      if (range !== "ALL") return null;
-
-      const positionDates = positions
-        .map((p) => toIsoDate(p.added_at))
-        .filter((d): d is string => d.length > 0);
-
-      const dates = [...txEvents.map((tx) => tx.isoDate), ...positionDates].sort((a, b) => a.localeCompare(b));
-
-      return dates[0] ?? null;
-    })();
-
-    const filteredDates = allStartDate
-      ? orderedDates.filter((d) => d >= allStartDate)
-      : orderedDates;
-
-    const effectiveDates = filteredDates.length >= 2 ? filteredDates : orderedDates;
-
-    if (effectiveDates.length < 2) return [];
-
-    const lastCloseByTicker = new Map<string, number>();
-    const liveSharesByTicker = new Map<string, number>();
-    let txCursor = 0;
-    let lastBenchmarkClose = 0;
-    const dailySnapshots: Array<{
-      isoDate: string;
-      holdingsValue: number;
-      flowValue: number;
-      benchmarkClose: number;
-    }> = [];
-
-    for (const isoDate of effectiveDates) {
-      let flowValue = 0;
-
-      while (txCursor < txEvents.length && txEvents[txCursor].isoDate <= isoDate) {
-        const tx = txEvents[txCursor];
-        const ticker = tx.ticker.toUpperCase();
-
-        // Ignore events for symbols without price history in this window.
-        if (!tickersWithHistory.has(ticker)) {
-          txCursor += 1;
-          continue;
-        }
-
-        const currentShares = liveSharesByTicker.get(ticker) ?? 0;
-
-        if (tx.side === "buy") {
-          liveSharesByTicker.set(ticker, currentShares + tx.shares);
-          flowValue += tx.shares * tx.price;
-        } else {
-          const sellShares = Math.min(tx.shares, currentShares);
-          if (sellShares > 0) {
-            const nextShares = currentShares - sellShares;
-            if (nextShares <= 1e-9) {
-              liveSharesByTicker.delete(ticker);
-            } else {
-              liveSharesByTicker.set(ticker, nextShares);
-            }
-            flowValue -= sellShares * tx.price;
-          }
-        }
-
-        txCursor += 1;
-      }
-
-      let holdingsValue = 0;
-
-      for (const ticker of tickers) {
-        const closeMap = closesByTicker.get(ticker);
-        if (!closeMap) continue;
-
-        const close = closeMap.get(isoDate);
-        if (typeof close === "number") {
-          lastCloseByTicker.set(ticker, close);
-        }
-
-        const effectiveClose = lastCloseByTicker.get(ticker);
-        if (typeof effectiveClose === "number") {
-          holdingsValue += (liveSharesByTicker.get(ticker) ?? 0) * effectiveClose;
-        }
-      }
-
-      const benchmarkClose = benchmarkCloseMap.get(isoDate);
-      if (typeof benchmarkClose === "number") {
-        lastBenchmarkClose = benchmarkClose;
-      }
-
-      dailySnapshots.push({
-        isoDate,
-        holdingsValue,
-        flowValue,
-        benchmarkClose: lastBenchmarkClose,
-      });
-    }
-
-    if (dailySnapshots.length < 2) return [];
-
-    let started = false;
-    let previousValue = 0;
-    let cumulative = 1;
-    const points: Array<{ isoDate: string; portfolioPct: number; benchmarkClose: number }> = [];
-
-    for (const snapshot of dailySnapshots) {
-      if (!started) {
-        if (snapshot.holdingsValue > 0) {
-          started = true;
-          previousValue = snapshot.holdingsValue;
-          points.push({
-            isoDate: snapshot.isoDate,
-            portfolioPct: 0,
-            benchmarkClose: snapshot.benchmarkClose,
-          });
-        }
-        continue;
-      }
-
-      if (previousValue > 1e-9) {
-        const rawDailyReturn =
-          (snapshot.holdingsValue - previousValue - snapshot.flowValue) /
-          previousValue;
-        const dailyReturn = Number.isFinite(rawDailyReturn) ? rawDailyReturn : 0;
-        cumulative *= 1 + dailyReturn;
-      }
-
-      previousValue = snapshot.holdingsValue;
-
-      points.push({
-        isoDate: snapshot.isoDate,
-        portfolioPct: (cumulative - 1) * 100,
-        benchmarkClose: snapshot.benchmarkClose,
-      });
-    }
-
-    if (points.length < 2) return [];
-
-    const initialBenchmarkValue = points.find((p) => p.benchmarkClose > 0)?.benchmarkClose ?? 0;
-
-    return points.map((point) => {
-      const parsed = new Date(`${point.isoDate}T00:00:00Z`);
-      const benchmarkPct = initialBenchmarkValue > 0
-        ? ((point.benchmarkClose / initialBenchmarkValue) - 1) * 100
-        : 0;
-
-      return {
-        isoDate: point.isoDate,
-        tooltipDate: parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-        portfolioPct: point.portfolioPct,
-        benchmarkPct,
-      };
-    });
-  }, [benchmarkTicker, historyByTicker, positions, range, tickers, transactionHistory]);
-
-  const periodReturns = useMemo(() => {
-    if (chartData.length === 0) {
-      return { portfolio: 0, benchmark: 0 };
-    }
-
-    const last = chartData[chartData.length - 1];
-    return {
-      portfolio: Number.isFinite(last.portfolioPct) ? last.portfolioPct : 0,
-      benchmark: Number.isFinite(last.benchmarkPct) ? last.benchmarkPct : 0,
-    };
-  }, [chartData]);
+  const unexplained = useMemo(
+    () => (mode === "return" && hasOperations ? unexplainedShares(positions, transactionHistory) : []),
+    [hasOperations, mode, positions, transactionHistory]
+  );
+  const warnings = isLoading || chartData.length === 0 ? [] : [
+    unexplained.length > 0
+      ? `Partial result: the operations recorded for ${tickerList(unexplained)} do not match the shares you hold.`
+      : "",
+    missing.length > 0 ? `Left out, no price history: ${tickerList(missing)}.` : "",
+  ].filter(Boolean);
 
   const yAxisConfig = useMemo(() => {
     const values = chartData.flatMap((row) =>
-      compareBenchmark ? [row.portfolioPct, row.benchmarkPct] : [row.portfolioPct]
+      compareBenchmark && row.benchmarkPct !== null ? [row.portfolioPct, row.benchmarkPct] : [row.portfolioPct]
     );
 
     if (values.length === 0) {
@@ -829,6 +615,10 @@ function PortfolioEvolutionChart({
     const rounded = Number(value.toFixed(precision));
     return `${rounded}%`;
   }, []);
+  const formatChange = useCallback(
+    (value: number | null) => (value === null ? "—" : `${value >= 0 ? "+" : ""}${formatPct(value)}`),
+    [formatPct]
+  );
 
   const formatXAxis = useCallback((isoDate: string) => {
     const parsed = new Date(`${isoDate}T00:00:00Z`);
@@ -845,8 +635,8 @@ function PortfolioEvolutionChart({
       if (!active || !payload || payload.length === 0) return null;
 
       const portfolio = Number(payload.find((p) => p.dataKey === "portfolioPct")?.value ?? 0);
-      const benchmark = Number(payload.find((p) => p.dataKey === "benchmarkPct")?.value ?? 0);
-      const tooltipDate = (payload[0] as { payload?: { tooltipDate?: string } })?.payload?.tooltipDate ?? String(label ?? "");
+      const point = (payload[0] as { payload?: EvolutionPoint }).payload;
+      const tooltipDate = formatDay(point?.isoDate ?? String(label ?? ""));
 
       return (
         <div className="min-w-[152px] rounded-md ring-1 ring-inset ring-wolf-border/60 bg-wolf-black/95 px-2.5 py-2 shadow-lg">
@@ -856,32 +646,32 @@ function PortfolioEvolutionChart({
               <span className="inline-flex items-center gap-1.5 text-snow-peak/90">
                 <span className="h-2 w-2 rounded-full bg-sunset-orange" /> Portfolio
               </span>
-                <span className="font-mono text-sunset-orange">{portfolio >= 0 ? "+" : ""}{formatPct(portfolio)}</span>
+                <span className="font-mono text-sunset-orange">{formatChange(portfolio)}</span>
             </div>
             {compareBenchmark && (
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-snow-peak/90">
                     <span className="h-2 w-2 rounded-full bg-slate-400" /> S&P 500
                 </span>
-                  <span className="font-mono text-slate-300">{benchmark >= 0 ? "+" : ""}{formatPct(benchmark)}</span>
+                  <span className="font-mono text-slate-300">{formatChange(point?.benchmarkPct ?? null)}</span>
               </div>
             )}
           </div>
         </div>
       );
     },
-    [compareBenchmark, formatPct]
+    [compareBenchmark, formatChange]
   );
 
   return (
     <Card className="flex flex-col xl:flex-1">
       <CardHeader className="space-y-0 px-5 pb-1 pt-5">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-          <SectionTitle icon={TrendingUp} title="Portfolio Evolution" description="Time-weighted return, net of deposits and withdrawals" />
+          <SectionTitle icon={TrendingUp} title="Portfolio Evolution" description={EVOLUTION_MODES[mode].description} />
 
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedTabs
-              items={RANGE_ITEMS}
+              items={mode === "holdings" ? HOLDINGS_RANGE_ITEMS : RANGE_ITEMS}
               value={range}
               onChange={setRange}
               ariaLabel="Performance range"
@@ -913,38 +703,52 @@ function PortfolioEvolutionChart({
             <span
               className={cn(
                 "font-mono text-[28px] font-semibold leading-none tabular-nums tracking-[-0.03em]",
-                periodReturns.portfolio >= 0 ? "text-sunset-orange" : "text-bearish"
+                portfolioReturn === null ? "text-mist" : portfolioReturn >= 0 ? "text-sunset-orange" : "text-bearish"
               )}
             >
-              {periodReturns.portfolio >= 0 ? "+" : ""}
-              {formatPct(periodReturns.portfolio)}
+              {formatChange(portfolioReturn)}
             </span>
-            <span className="text-xs text-mist">portfolio · {range === "ALL" ? "all time" : range}</span>
+            <span className="text-xs text-mist">{mode === "holdings" ? "today\u2019s holdings" : "portfolio"} · {range === "ALL" ? "all time" : range}</span>
           </p>
           {compareBenchmark ? (
             <p className="flex items-baseline gap-2">
               <span
                 className={cn(
                   "font-mono text-base font-medium leading-none tabular-nums",
-                  periodReturns.benchmark >= 0 ? "text-slate-300" : "text-bearish"
+                  benchmarkReturn === null ? "text-mist" : benchmarkReturn >= 0 ? "text-slate-300" : "text-bearish"
                 )}
               >
-                {periodReturns.benchmark >= 0 ? "+" : ""}
-                {formatPct(periodReturns.benchmark)}
+                {formatChange(benchmarkReturn)}
               </span>
               <span className="text-xs text-mist">S&P 500</span>
-              <span
-                className={cn(
-                  "font-mono text-xs tabular-nums",
-                  periodReturns.portfolio - periodReturns.benchmark >= 0 ? "text-bullish" : "text-bearish"
-                )}
-              >
-                ({periodReturns.portfolio - periodReturns.benchmark >= 0 ? "+" : ""}
-                {(periodReturns.portfolio - periodReturns.benchmark).toFixed(2)} pts)
-              </span>
+              {portfolioReturn !== null && benchmarkReturn !== null ? (
+                <span
+                  className={cn(
+                    "font-mono text-xs tabular-nums",
+                    portfolioReturn - benchmarkReturn >= 0 ? "text-bullish" : "text-bearish"
+                  )}
+                >
+                  ({portfolioReturn - benchmarkReturn >= 0 ? "+" : ""}
+                  {(portfolioReturn - benchmarkReturn).toFixed(2)} pts)
+                </span>
+              ) : null}
             </p>
           ) : null}
+          <SegmentedTabs
+            items={EVOLUTION_MODE_ITEMS}
+            value={mode}
+            onChange={setMode}
+            ariaLabel="What the chart shows"
+            size="sm"
+            className="sm:ml-auto"
+          />
         </div>
+        {warnings.length > 0 ? (
+          <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-mist">
+            <Info className="mt-0.5 h-3 w-3 shrink-0 text-golden-hour" aria-hidden />
+            {warnings.join(" ")}
+          </p>
+        ) : null}
       </CardHeader>
       {/* On desktop the plot takes whatever height the column beside it leaves;
           elsewhere it follows the screen, between 240px and 420px. */}
@@ -952,20 +756,38 @@ function PortfolioEvolutionChart({
         {isLoading ? (
           <PriceGhost />
         ) : chartData.length === 0 ? (
-          <div className="w-full flex-1 rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.03] flex items-center justify-center text-sm text-mist">
-            No historical data available for this range.
+          <div className="flex w-full flex-1 flex-col items-center justify-center gap-3 rounded-md bg-snow-peak/[0.03] px-6 text-center text-sm text-mist ring-1 ring-inset ring-wolf-border/30">
+            {positions.length === 0 && !hasOperations ? (
+              <p>Add a position to see how it evolves.</p>
+            ) : mode === "return" && !hasOperations ? (
+              <>
+                <p className="max-w-sm leading-relaxed">
+                  Your return needs the dates you bought on, and this portfolio has none recorded. You can still see how
+                  today&rsquo;s holdings would have done.
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setMode("holdings")}>
+                  Show current holdings
+                </Button>
+              </>
+            ) : (
+              <p className="max-w-sm leading-relaxed">
+                {mode === "return"
+                  ? "Not enough days with prices since your first purchase to draw this range."
+                  : "There is not enough price history for these companies in this range."}
+              </p>
+            )}
           </div>
         ) : (
           <div className="relative min-h-0 flex-1">
           <ResponsiveContainer width="100%" height="100%" className="absolute inset-0">
-            {/* Keyed on the range alone. Changing the window replaces the whole
+            {/* Keyed on the mode and the range. Changing either replaces the whole
                 series, and letting Recharts tween one path into another with a
                 different point count makes the line writhe rather than redraw -
                 so the chart is rebuilt and sweeps in cleanly instead. The
                 benchmark toggle is deliberately not part of the key: adding a
                 second line should not make the first one redraw. */}
             <AreaChart
-              key={range}
+              key={`${mode}-${range}`}
               data={chartData}
               margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
             >
@@ -1000,10 +822,6 @@ function PortfolioEvolutionChart({
               <Tooltip
                 cursor={{ stroke: c.tick, strokeWidth: 1, strokeDasharray: "4 4" }}
                 content={renderTooltip}
-                labelFormatter={(_, payload) => {
-                  const row = payload?.[0]?.payload as { tooltipDate?: string } | undefined;
-                  return row?.tooltipDate ?? "";
-                }}
               />
               <Area
                 type="linear"
@@ -1019,7 +837,7 @@ function PortfolioEvolutionChart({
                 animationDuration={chartAnimationDuration}
                 animationEasing="ease-out"
               />
-              {compareBenchmark && (
+              {compareBenchmark && benchmarkReturn !== null && (
                 <Area
                   type="linear"
                   dataKey="benchmarkPct"
@@ -3528,6 +3346,8 @@ export default function PortfoliosPage() {
         <div className="flex min-w-0 flex-col gap-4">
           <div className="insight-enter flex flex-col xl:flex-1" style={enterDelay(0)}>
             <PortfolioEvolutionChart
+              portfolioId={portfolio.activePortfolioId}
+              isLoading={portfolio.isLoading}
               positions={portfolio.positions}
               transactionHistory={portfolio.transactionHistory}
             />
