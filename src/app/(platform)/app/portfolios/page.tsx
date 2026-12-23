@@ -16,7 +16,6 @@ import {
   X,
   Download,
   Upload,
-  PieChart,
   BarChart3,
   ArrowUpDown,
   AlertTriangle,
@@ -53,9 +52,6 @@ import {
   Tooltip,
   CartesianGrid,
   ReferenceLine,
-  PieChart as RechartsPieChart,
-  Pie,
-  Cell,
 } from "recharts";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -75,6 +71,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { FeedbackToast, type FeedbackToastVariant } from "@/components/ui/feedback-toast";
 import { DipFinderPanel } from "@/components/dip-finder/dip-finder-panel";
 import { ImportDialog } from "@/components/portfolio/import-dialog";
+import { PortfolioMap } from "@/components/portfolio/portfolio-map";
 import { PortfolioCorrelation } from "@/components/portfolio/portfolio-correlation";
 import { PriceGhost } from "@/components/stock/price-ghost";
 import { SectionTitle } from "@/components/portfolio/section-title";
@@ -1737,305 +1734,6 @@ function CashCell({
 }
 
 // ═══════════════════════════════════════════════════════
-// SECTOR & ALLOCATION BREAKDOWN
-// ═══════════════════════════════════════════════════════
-
-// ─────────────────────────────────────────────────────────
-// Sector palette — engineered for max contrast in dark mode.
-// Each colour sits ~30° apart in the HSL wheel so adjacent donut
-// slices are always visually distinct.
-//
-// Includes ALL alias variants that Yahoo Finance / Alpha Vantage /
-// Supabase profiles may return (e.g. "Information Technology" vs
-// "Technology", "Financials" vs "Financial Services", etc.) so that
-// no sector ever falls through to the neutral grey.
-// ─────────────────────────────────────────────────────────
-const SECTOR_COLORS: Record<string, { dotClass: string; hex: string }> = {
-  // ── Energy (0° red) ──────────────────────────────────────
-  Energy:                      { dotClass: "bg-red-500",     hex: "#EF4444" },
-
-  // ── Consumer Cyclical / Discretionary (38° amber) ────────
-  "Consumer Cyclical":         { dotClass: "bg-amber-500",   hex: "#F59E0B" },
-  "Consumer Discretionary":    { dotClass: "bg-amber-500",   hex: "#F59E0B" },
-
-  // ── Utilities (48° yellow) ───────────────────────────────
-  Utilities:                   { dotClass: "bg-yellow-400",  hex: "#FACC15" },
-
-  // ── Basic Materials (83° lime) ───────────────────────────
-  "Basic Materials":           { dotClass: "bg-lime-500",    hex: "#84CC16" },
-  Materials:                   { dotClass: "bg-lime-500",    hex: "#84CC16" },
-
-  // ── Consumer Defensive / Staples (142° green) ────────────
-  "Consumer Defensive":        { dotClass: "bg-green-500",   hex: "#22C55E" },
-  "Consumer Staples":          { dotClass: "bg-green-500",   hex: "#22C55E" },
-
-  // ── Real Estate (173° teal) ──────────────────────────────
-  "Real Estate":               { dotClass: "bg-teal-500",    hex: "#14B8A6" },
-
-  // ── Financial Services / Financials (189° cyan) ──────────
-  "Financial Services":        { dotClass: "bg-cyan-500",    hex: "#06B6D4" },
-  Financials:                  { dotClass: "bg-cyan-500",    hex: "#06B6D4" },
-  Finance:                     { dotClass: "bg-cyan-500",    hex: "#06B6D4" },
-
-  // ── Technology / Information Technology (217° blue) ──────
-  Technology:                  { dotClass: "bg-blue-500",    hex: "#3B82F6" },
-  "Information Technology":    { dotClass: "bg-blue-500",    hex: "#3B82F6" },
-
-  // ── Industrials (239° indigo) ────────────────────────────
-  Industrials:                 { dotClass: "bg-indigo-500",  hex: "#6366F1" },
-  Industrial:                  { dotClass: "bg-indigo-500",  hex: "#6366F1" },
-
-  // ── Communication Services (271° purple) ─────────────────
-  "Communication Services":    { dotClass: "bg-purple-500",  hex: "#A855F7" },
-  "Telecommunications":        { dotClass: "bg-purple-500",  hex: "#A855F7" },
-  "Telecom":                   { dotClass: "bg-purple-500",  hex: "#A855F7" },
-
-  // ── Healthcare / Health Care (330° pink) ─────────────────
-  Healthcare:                  { dotClass: "bg-pink-500",    hex: "#EC4899" },
-  "Health Care":               { dotClass: "bg-pink-500",    hex: "#EC4899" },
-  "Health Sciences":           { dotClass: "bg-pink-500",    hex: "#EC4899" },
-
-  // ── Funds: every sector at once (300° fuchsia) ───────────
-  Funds:                       { dotClass: "bg-fuchsia-300", hex: "#F0ABFC" },
-
-  // ── Neutral fallback ─────────────────────────────────────
-  Unknown:                     { dotClass: "bg-slate-500",   hex: "#64748B" },
-  Other:                       { dotClass: "bg-slate-500",   hex: "#64748B" },
-};
-
-function getSectorColorClass(sector: string) {
-  return SECTOR_COLORS[sector]?.dotClass ?? "bg-wolf-border";
-}
-
-function getSectorColorHex(sector: string) {
-  return SECTOR_COLORS[sector]?.hex ?? "#334155";
-}
-
-/** The allocation card while it loads: a donut ring beside its legend. */
-function SectorAllocationSkeleton() {
-  return (
-    <div className="mt-2 grid grid-cols-1 items-center gap-4 sm:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[160px_minmax(0,1fr)] 2xl:grid-cols-[208px_minmax(0,1fr)]">
-      <div className="relative mx-auto h-52 w-52 xl:h-40 xl:w-40 2xl:h-52 2xl:w-52">
-        <Skeleton shape="circle" className="h-full w-full" />
-        <div className="absolute inset-[17%] rounded-full bg-wolf-surface" />
-      </div>
-      <div className="space-y-1.5">
-        {["w-32", "w-40", "w-24", "w-36", "w-28"].map((w) => (
-          <div key={w} className="flex items-center justify-between rounded-md px-2 py-2 ring-1 ring-inset ring-wolf-border/25">
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-2.5 w-2.5 rounded-sm" />
-              <Skeleton shape="line" className={cn("h-3", w)} />
-            </div>
-            <div className="space-y-1">
-              <Skeleton shape="line" className="ml-auto h-3 w-10" />
-              <Skeleton shape="line" className="ml-auto h-2 w-8" />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** A top-holding row while it loads: logo, ticker and name, weight. */
-function HoldingRowSkeleton({ className }: { className?: string }) {
-  return (
-    <div className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 ring-1 ring-inset ring-wolf-border/25", className)}>
-      <Skeleton className="h-7 w-7 shrink-0 rounded-md" />
-      <div className="flex-1 space-y-1.5">
-        <Skeleton shape="line" className="h-3 w-12" />
-        <Skeleton shape="line" className="h-2 w-24" />
-      </div>
-      <Skeleton shape="line" className="h-3 w-9" />
-    </div>
-  );
-}
-
-function AllocationBreakdown({
-  positions,
-  summary,
-  isLoading,
-}: {
-  positions: EnrichedPosition[];
-  summary: PortfolioSummary;
-  isLoading: boolean;
-}) {
-  const [perfMode, setPerfMode] = useState<"today" | "all">("today");
-
-  const sectors = useMemo(() => sectorGroups(positions), [positions]);
-
-  const donutData = useMemo(() => {
-    return sectors.map((entry) => ({
-      ...entry,
-      fill: getSectorColorHex(entry.sector),
-    }));
-  }, [sectors]);
-
-  const centerPerf = perfMode === "today" ? summary.total_day_gain_loss_percent : summary.unrealized_gain_loss_percent;
-
-  const topHoldings = useMemo(() => {
-    return [...positions]
-      .sort((a, b) => b.weight - a.weight)
-      .slice(0, 10);
-  }, [positions]);
-
-  const holdingsGrid = cn(
-    "grid gap-2 xl:flex-1 xl:auto-rows-[minmax(2.75rem,1fr)]",
-    (isLoading || topHoldings.length > 4) && "xl:grid-cols-2"
-  );
-
-  // Ten where there is room; six on a short laptop screen, so the first view
-  // still fits; five on phones.
-  const rowVisibility = (i: number) =>
-    i >= 6
-      ? "hidden lg:flex xl:hidden xl:[@media(min-height:851px)]:flex"
-      : i >= 5
-        ? "hidden lg:flex"
-        : undefined;
-
-  // Side by side on tablets; stacked in the page's 40% column on desktop.
-  return (
-    // On desktop the column stretches to the height of the one beside it, and
-    // Top Holdings takes the room, in two columns.
-    <div className="grid grid-cols-1 lg:grid-cols-2 xl:h-full xl:grid-cols-1 xl:grid-rows-[auto_1fr] gap-4">
-      {/* Sector Allocation */}
-      <Card>
-        <CardHeader className="px-5 pb-2 pt-5">
-          <SectionTitle icon={PieChart} title="Sector Allocation" description="Where the money sits, and how each sector is doing" />
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {isLoading ? (
-            <SectorAllocationSkeleton />
-          ) : sectors.length === 0 ? (
-            <p className="text-xs text-mist/70">No positions</p>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[160px_minmax(0,1fr)] 2xl:grid-cols-[208px_minmax(0,1fr)] gap-4 items-center mt-2">
-                <div className="relative mx-auto h-52 w-52 xl:h-40 xl:w-40 2xl:h-52 2xl:w-52">
-                  <div className="h-full w-full rounded-full bg-snow-peak/[0.025]">
-                    <ResponsiveContainer width="100%" height="100%">
-                    <RechartsPieChart>
-                      <Pie
-                        data={donutData}
-                        dataKey="weight"
-                        nameKey="sector"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius="63%"
-                        outerRadius="94%"
-                        startAngle={90}
-                        endAngle={-270}
-                        paddingAngle={2}
-                        stroke="rgba(11, 20, 22, 0.76)"
-                        strokeWidth={2}
-                        isAnimationActive={true}
-                      >
-                        {donutData.map((slice, index) => (
-                          <Cell key={`sector-cell-${index}`} fill={slice.fill} />
-                        ))}
-                      </Pie>
-                    </RechartsPieChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-                    <p
-                      className={cn(
-                        "text-[24px] leading-none font-mono font-bold xl:text-lg 2xl:text-[24px]",
-                        centerPerf >= 0 ? "text-bullish" : "text-bearish"
-                      )}
-                    >
-                      {centerPerf >= 0 ? "+" : ""}
-                      {formatPercent(centerPerf, 2)}
-                    </p>
-                    <div className="relative">
-                      <select
-                        value={perfMode}
-                        onChange={(e) => setPerfMode(e.target.value as "today" | "all")}
-                        className="appearance-none rounded-md ring-1 ring-inset ring-wolf-border/50 bg-wolf-black/80 px-2.5 py-1 pr-7 text-sm text-snow-peak xl:px-2 xl:py-0.5 xl:pr-5 xl:text-xs 2xl:px-2.5 2xl:py-1 2xl:pr-7 2xl:text-sm"
-                      >
-                        <option value="today">Today</option>
-                        <option value="all">Unrealized</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mist xl:right-1 xl:h-3 xl:w-3 2xl:right-2 2xl:h-3.5 2xl:w-3.5" />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  {sectors.map(({ sector, weight, ...perf }) => {
-                    const pct = perfMode === "today" ? perf?.todayPct ?? 0 : perf?.allPct ?? 0;
-                    return (
-                      <div key={sector} className="flex items-center justify-between gap-2 rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.025] px-2 py-1.5">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className={cn("h-2.5 w-2.5 shrink-0 rounded-sm", getSectorColorClass(sector))} />
-                          <p className="truncate text-xs text-snow-peak" title={sector}>{sector}</p>
-                        </div>
-                        {/* One line where there is room for it, two where not. */}
-                        <div className="shrink-0 text-right min-[1400px]:flex min-[1400px]:flex-row-reverse min-[1400px]:items-baseline min-[1400px]:gap-2">
-                          <p className="font-mono text-xs tabular-nums text-sunset-orange min-[1400px]:w-11">{(weight * 100).toFixed(1)}%</p>
-                          <p className={cn("font-mono text-[10px] tabular-nums", pct >= 0 ? "text-bullish" : "text-bearish")}>
-                            {pct >= 0 ? "+" : ""}
-                            {formatPercent(pct, 2)}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Top Holdings */}
-      <Card className="flex flex-col">
-        <CardHeader className="px-5 pb-2 pt-5">
-          <SectionTitle icon={BarChart3} title="Top Holdings" description="Your largest positions by weight" />
-        </CardHeader>
-        <CardContent className="mt-2 flex flex-1 flex-col">
-          {isLoading ? (
-            <div className={holdingsGrid}>
-              {Array.from({ length: 10 }).map((_, i) => (
-                <HoldingRowSkeleton key={i} className={rowVisibility(i)} />
-              ))}
-            </div>
-          ) : topHoldings.length === 0 ? (
-            <p className="text-xs text-mist/70">No positions</p>
-          ) : (
-            <div className={holdingsGrid}>
-              {topHoldings.map((pos, i) => (
-                <div
-                  key={pos.ticker}
-                  className={cn(
-                    "flex max-h-[4.5rem] min-w-0 items-center gap-2.5 rounded-lg ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.02] px-2.5 py-1.5",
-                    rowVisibility(i)
-                  )}
-                >
-                  <TickerLogo
-                    ticker={pos.ticker}
-                    src={pos.profile?.logo_url}
-                    className="w-7 h-7"
-                    imageClassName="rounded-md"
-                    fallbackClassName="rounded-md text-[8px]"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold leading-tight text-snow-peak">{pos.ticker}</p>
-                    <p className="truncate text-[10px] leading-tight text-mist" title={pos.profile?.name}>{pos.profile?.name}</p>
-                  </div>
-                  <p className="shrink-0 font-mono text-xs tabular-nums text-snow-peak/90">{(pos.weight * 100).toFixed(1)}%</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════
 // PORTFOLIO METRICS PANEL
 // ═══════════════════════════════════════════════════════
 
@@ -3538,13 +3236,9 @@ export default function PortfoliosPage() {
           </div>
         </div>
 
-        {/* ── Allocation & Top Holdings ── */}
+        {/* ── Map, sectors and largest positions ── */}
         <div className="insight-enter min-w-0" style={enterDelay(100)}>
-          <AllocationBreakdown
-            positions={portfolio.positions}
-            summary={portfolio.summary}
-            isLoading={portfolio.isLoading}
-          />
+          <PortfolioMap positions={portfolio.positions} isLoading={portfolio.isLoading} />
         </div>
       </div>
 
