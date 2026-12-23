@@ -162,6 +162,58 @@ describe("the return of the operations", () => {
   });
 });
 
+describe("days without a price", () => {
+  /** A closes every day of March from the 2nd; B only on the days given. */
+  const every = Array.from({ length: 29 }, (_, i) => ({ date: day(i + 2), close: 10 }));
+  const only = (...days: number[]) => days.map((n) => ({ date: day(n), close: 20 }));
+  const span = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const run = (operations: PortfolioTransaction[], b: Closes, from?: string) =>
+    myReturn([tx("buy", "A", 2, 1, 10), ...operations], { A: every, B: b }, undefined, from);
+  const bought = tx("buy", "B", 3, 2, 18);
+
+  it("says when the prices begin, and that the purchase price stands in until then", () => {
+    const out = run([bought], only(...span(16, 30)));
+    expect(out.lateStart).toEqual([{ ticker: "B", firstClose: day(16), atPurchasePrice: true }]);
+    expect(out.stale).toEqual([]);
+    // 10 + 36 until the 16th, then 10 + 40.
+    expect(out.points[13].portfolioPct).toBeCloseTo(0);
+    expect(out.gain).toBeCloseTo(4);
+  });
+
+  it("tells a later gap apart from a late start", () => {
+    const out = run([bought], only(3, 4, 5, ...span(20, 30)));
+    expect(out).toMatchObject({ stale: ["B"], lateStart: [] });
+  });
+
+  it("reports both when a company has both", () => {
+    const out = run([bought], only(14, 15, 28, 29));
+    expect(out.stale).toEqual(["B"]);
+    expect(out.lateStart).toMatchObject([{ ticker: "B", firstClose: day(14) }]);
+  });
+
+  it("does not call a sale's price, or a later one, the purchase price", () => {
+    const sold = run([bought, tx("sell", "B", 6, 1, 25)], only(...span(16, 30)));
+    expect(sold.lateStart).toMatchObject([{ ticker: "B", atPurchasePrice: false }]);
+    const opening = evolution.myReturn(
+      [tx("buy", "A", 2, 1, 10)],
+      [{ ticker: "B", shares: 2, date: day(2) }],
+      input({ A: every, B: only(...span(16, 30)) }, undefined)
+    );
+    expect(opening.lateStart).toMatchObject([{ ticker: "B", atPurchasePrice: false }]);
+  });
+
+  it("keeps quiet when the range chosen begins after them", () => {
+    const late = only(...span(12, 30));
+    expect(run([bought], late).lateStart).toHaveLength(1);
+    expect(run([bought], late, day(20))).toMatchObject({ lateStart: [], stale: [] });
+    expect(run([bought], only(3, 4, ...span(16, 30)), day(20))).toMatchObject({ lateStart: [], stale: [] });
+  });
+
+  it("keeps quiet about a few days, as with any other price", () => {
+    expect(run([bought], only(...span(8, 30)))).toMatchObject({ lateStart: [], stale: [] });
+  });
+});
+
 describe("another currency", () => {
   const prices: PriceHistory = {
     A: { currency: "USD", closes: closes(100, 100, 110) },

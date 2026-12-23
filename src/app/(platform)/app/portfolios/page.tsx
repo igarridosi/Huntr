@@ -79,7 +79,7 @@ import { usePortfolio } from "@/hooks/use-portfolio";
 import { MoneyCurrency, useMoney } from "@/components/portfolio/money";
 import { formatAvgCost } from "@/lib/portfolio/cost";
 import { useCloses } from "@/hooks/use-closes";
-import { currentHoldings, myReturn, NO_EVOLUTION, tickersSince, unexplainedShares, type EvolutionPoint } from "@/lib/portfolio/evolution";
+import { currentHoldings, myReturn, NO_EVOLUTION, tickersSince, unexplainedShares, type EvolutionPoint, type LateStart } from "@/lib/portfolio/evolution";
 import { converter, formatQuote, fxSymbols, type Convert } from "@/lib/portfolio/prices";
 import { smallTradeTickers } from "@/lib/portfolio/small-trades";
 import { sectorGroups } from "@/lib/portfolio/sectors";
@@ -168,6 +168,22 @@ function tickerList(tickers: string[], shown = 4): string {
 
 const formatDay = (isoDate: string) =>
   new Date(`${isoDate}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** One sentence for the companies that share a first day and the price used before it. */
+function lateStartNotices(late: LateStart[], list: (tickers: string[]) => string): string[] {
+  const groups = new Map<string, LateStart[]>();
+  for (const item of late) {
+    const key = `${item.firstClose} ${item.atPurchasePrice}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups.values()].map((group) => {
+    const { firstClose, atPurchasePrice } = group[0];
+    const first = new Date(`${firstClose}T00:00:00Z`);
+    const day = `${first.getUTCDate()} ${first.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}`;
+    const used = atPurchasePrice ? "your purchase price" : "the nearest price on record";
+    return `${list(group.map((item) => item.ticker))}: no prices before ${day}, so ${used} is used until then.`;
+  });
+}
 
 type ContentView = "positions" | "transactions" | "watchlist" | "dipfinder";
 type QuickFilter =
@@ -604,7 +620,7 @@ function PortfolioEvolutionChart({
   const isLoading = isPortfolioLoading || pricesQuery.isLoading || ratesQuery.isLoading;
   const isError = pricesQuery.isError || ratesQuery.isError;
 
-  const { points: chartData, gain, missing, stale, noRate } = useMemo(() => {
+  const { points: chartData, gain, missing, stale, lateStart, noRate } = useMemo(() => {
     // Prices without their exchange rates, or the other way round, are not half
     // an answer: nothing is said until both are here.
     if (isLoading || isError) return NO_EVOLUTION;
@@ -641,6 +657,7 @@ function PortfolioEvolutionChart({
       ? `Partial result: the operations recorded for ${list(unexplained)} do not match the shares you hold.`
       : "",
     missing.length > 0 ? `Left out, no price history: ${list(missing)}.` : "",
+    ...lateStartNotices(lateStart, list),
     stale.length > 0 ? `No price on some days, so the last known one is used: ${list(stale)}.` : "",
     noRate.length > 0 ? `Left out, no exchange rate: ${noRate.join(", ")}.` : "",
   ].filter(Boolean);
@@ -1784,7 +1801,7 @@ function PortfolioMetrics({
             ))
           ) : (
             <>
-              <ValuationTile pe={summary.weighted_pe} beta={summary.weighted_beta} />
+              <ValuationTile pe={summary.weighted_pe} peCoverage={summary.pe_coverage} beta={summary.weighted_beta} betaCoverage={summary.beta_coverage} />
               <IncomeTile yieldPct={summary.weighted_dividend_yield} annual={annualDividendIncome} />
               <ConcentrationTile
                 holding={topHolding ? { name: topHolding.ticker, weight: topHolding.weight } : null}
@@ -1820,15 +1837,30 @@ function MetricTile({
   );
 }
 
+/** Rounded down, so "100%" is only ever everything. */
+const coveredShare = (share: number) => (share < 0.01 ? "under 1%" : `${Math.floor(share * 100 + 1e-6)}%`);
+
 /** Weighted P/E with its earnings yield, and beta on a scale with the market marked at 1. */
-function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
+function ValuationTile({
+  pe,
+  peCoverage,
+  beta,
+  betaCoverage,
+}: {
+  pe: number | null;
+  peCoverage: number;
+  beta: number | null;
+  betaCoverage: number;
+}) {
   const BETA_MAX = 2.5;
-  const betaPos = Math.min(Math.max(beta, 0), BETA_MAX) / BETA_MAX;
+  const betaPos = Math.min(Math.max(beta ?? 0, 0), BETA_MAX) / BETA_MAX;
   const marketPos = 1 / BETA_MAX;
   const betaNote =
-    beta <= 0
+    beta == null
       ? "No beta for these positions yet."
-      : Math.abs(beta - 1) < 0.05
+      : beta < 0
+        ? "Tends to move against the market."
+        : Math.abs(beta - 1) < 0.05
         ? "Moves in step with the market."
         : beta > 1
           ? `Moves about ${Math.round((beta - 1) * 100)}% more than the market.`
@@ -1839,17 +1871,18 @@ function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
       <div className="grid grid-cols-2 gap-4">
         <div>
           <p className="text-[11px] text-mist">Weighted P/E</p>
-          <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-snow-peak">{pe > 0 ? `${pe.toFixed(1)}x` : "—"}</p>
-          {pe > 0 ? <p className="text-[11px] text-mist/70">{(100 / pe).toFixed(1)}% earnings yield</p> : null}
+          <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-snow-peak">{pe != null ? `${pe.toFixed(1)}x` : "—"}</p>
+          {pe != null ? <p className="text-[11px] text-mist/70">{(100 / pe).toFixed(1)}% earnings yield</p> : null}
         </div>
         <div>
           <p className="text-[11px] text-mist">Weighted beta</p>
-          <p className={cn("mt-0.5 font-mono text-xl font-semibold tabular-nums", beta > 1.2 ? "text-golden-hour" : "text-snow-peak")}>
-            {beta > 0 ? beta.toFixed(2) : "—"}
+          <p className={cn("mt-0.5 font-mono text-xl font-semibold tabular-nums", beta != null && beta > 1.2 ? "text-golden-hour" : "text-snow-peak")}>
+            {beta != null ? beta.toFixed(2) : "—"}
           </p>
+          {beta != null ? <p className="text-[11px] text-mist/70">covers {coveredShare(betaCoverage)}</p> : null}
         </div>
       </div>
-      {beta > 0 ? (
+      {beta != null ? (
         <div className="mt-3">
           <div className="relative h-1.5 rounded-full bg-gradient-to-r from-glacier/35 via-snow-peak/15 to-golden-hour/45">
             <span
@@ -1871,6 +1904,11 @@ function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
         </div>
       ) : null}
       <p className="mt-2 text-[11px] leading-snug text-mist/75">{betaNote}</p>
+      <p className="mt-1 text-[11px] leading-snug text-mist/75">
+        {pe != null
+          ? `P/E covers ${coveredShare(peCoverage)} of the portfolio: companies with losses and funds are left out.`
+          : "No P/E: companies with losses and funds have none to count."}
+      </p>
     </MetricTile>
   );
 }
