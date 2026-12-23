@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TickerLogo } from "@/components/ui/ticker-logo";
+import { useStoredChoice } from "@/components/insights/use-stored-choice";
 import { SectionTitle } from "@/components/portfolio/section-title";
 import { sectorGroups } from "@/lib/portfolio/sectors";
 import { treemap, type Rect } from "@/lib/portfolio/treemap";
@@ -18,8 +19,9 @@ const MODES = [
   { key: "today" as const, label: "Today" },
   { key: "all" as const, label: "Unrealized" },
 ];
+const MODE_KEYS: readonly Mode[] = ["today", "all"];
 /** The change that gets the strongest colour; beyond it a tile only repeats itself. */
-const FULL_COLOR: Record<Mode, number> = { today: 0.03, all: 0.4 };
+const FULL_COLOR: Record<Mode, number> = { today: 0.03, all: 0.8 };
 /** Rows of each list under the map. */
 const ROWS = 7;
 
@@ -56,7 +58,7 @@ function tileColor(change: number, mode: Mode): string {
  * positions in two short lists.
  */
 export function PortfolioMap({ positions, isLoading }: { positions: EnrichedPosition[]; isLoading: boolean }) {
-  const [mode, setMode] = useState<Mode>("today");
+  const [mode, setMode] = useStoredChoice<Mode>("huntr:portfolio-map", MODE_KEYS, "all");
   const priced = useMemo(
     () => positions.filter((p) => p.market_value > 0).sort((a, b) => b.market_value - a.market_value),
     [positions]
