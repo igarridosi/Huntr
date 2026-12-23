@@ -625,6 +625,13 @@ function PortfolioEvolutionChart({
 
   // Null when there is nothing to say, which is not the same as 0%.
   const last = chartData.at(-1);
+  // All of it is not since ever: it is since the first day there is anything to go by.
+  const rangeLabel =
+    range !== "ALL"
+      ? range
+      : chartData[0]
+        ? `since ${new Date(`${chartData[0].isoDate}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}`
+        : "since the start";
   const portfolioReturn = last?.portfolioPct ?? null;
   const benchmarkReturn = last?.benchmarkPct ?? null;
 
@@ -778,7 +785,7 @@ function PortfolioEvolutionChart({
             >
               {formatChange(portfolioReturn)}
             </span>
-            <span className="text-xs text-mist">{mode === "holdings" ? "today\u2019s holdings" : "portfolio"} · {range === "ALL" ? "all time" : range}</span>
+            <span className="text-xs text-mist">{mode === "holdings" ? "today\u2019s holdings" : "portfolio"} · {rangeLabel}</span>
           </p>
           {gain !== null ? (
             <p className="flex items-baseline gap-2">
