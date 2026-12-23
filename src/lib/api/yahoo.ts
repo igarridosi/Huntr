@@ -1685,6 +1685,69 @@ async function getTickerDailyHistory(
   }
 }
 
+/** A listing's daily closes and the currency they are in, as Yahoo writes it (GBp is pence). */
+export interface ClosesSince {
+  currency: string | null;
+  closes: Array<{ date: string; close: number }>;
+}
+
+/**
+ * Daily closes from a date on, today's unfinished session left out. Null when
+ * Yahoo could not be asked or does not know the symbol. `from` is part of the
+ * cache key, so callers should round it.
+ */
+export async function getClosesSince(symbol: string, from: string): Promise<ClosesSince | null> {
+  const key = symbol.toUpperCase();
+  const cacheKey = `closes-since-${from}`;
+  const cached = await getCachedData<ClosesSince>(key, cacheKey, TTL.PERFORMANCE);
+  if (cached && Array.isArray(cached.closes) && cached.closes.length > 0) return cached;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const ask = () => withSuppressedYahooWarnings(() => yahooChartClient.chart(key, { period1: from, period2: today, interval: "1d" }));
+  try {
+    const raw = (await ask().catch(ask)) as { meta?: { currency?: unknown }; quotes?: Array<{ date?: unknown; close?: unknown }> };
+    const byDate = new Map<string, number>();
+    for (const { date, close } of raw.quotes ?? []) {
+      const at = date instanceof Date ? date : new Date(String(date));
+      if (typeof close === "number" && Number.isFinite(close) && close > 0 && !Number.isNaN(at.getTime())) {
+        byDate.set(at.toISOString().slice(0, 10), close);
+      }
+    }
+    byDate.delete(today);
+    const result: ClosesSince = {
+      currency: typeof raw.meta?.currency === "string" ? raw.meta.currency : null,
+      closes: [...byDate].sort(([a], [b]) => a.localeCompare(b)).map(([date, close]) => ({ date, close })),
+    };
+    if (result.closes.length > 0) await setCachedData(key, cacheKey, result);
+    return result;
+  } catch (error) {
+    console.error(`[Yahoo] Closes since ${from} failed for ${key}:`, error);
+    return null;
+  }
+}
+
+/** The listings Yahoo has for an ISIN, best first. Null when it could not be asked. */
+export async function searchIsin(isin: string): Promise<Array<{ symbol: string; name: string }> | null> {
+  const cached = await getCachedData<{ listings: Array<{ symbol: string; name: string }> }>(isin, "isin-listings", TTL.PROFILE);
+  if (cached && Array.isArray(cached.listings)) return cached.listings;
+  try {
+    const raw = (await withSuppressedYahooWarnings(() => yahooFinance.search(isin, { quotesCount: 6, newsCount: 0 }))) as {
+      quotes?: Array<{ symbol?: unknown; longname?: unknown; shortname?: unknown }>;
+    };
+    const listings = (raw.quotes ?? []).flatMap((q) =>
+      // Stuttgart lists many companies under the ISIN itself, thinly traded.
+      typeof q.symbol === "string" && !q.symbol.startsWith(isin)
+        ? [{ symbol: q.symbol, name: String(q.longname ?? q.shortname ?? q.symbol) }]
+        : []
+    );
+    if (listings.length > 0) await setCachedData(isin, "isin-listings", { listings });
+    return listings;
+  } catch (error) {
+    console.error(`[Yahoo] ISIN search failed for ${isin}:`, error);
+    return null;
+  }
+}
+
 export async function getBatchDailyHistory(
   tickers: string[],
   window: DailyHistoryWindow
