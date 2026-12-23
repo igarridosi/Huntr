@@ -79,7 +79,7 @@ import { usePortfolio } from "@/hooks/use-portfolio";
 import { MoneyCurrency, useMoney } from "@/components/portfolio/money";
 import { formatAvgCost } from "@/lib/portfolio/cost";
 import { useCloses } from "@/hooks/use-closes";
-import { currentHoldings, myReturn, NO_EVOLUTION, tickersSince, unexplainedShares, type EvolutionPoint } from "@/lib/portfolio/evolution";
+import { currentHoldings, myReturn, NO_EVOLUTION, tickersSince, unexplainedShares, type EvolutionPoint, type LateStart } from "@/lib/portfolio/evolution";
 import { converter, formatQuote, fxSymbols, type Convert } from "@/lib/portfolio/prices";
 import { smallTradeTickers } from "@/lib/portfolio/small-trades";
 import { sectorGroups } from "@/lib/portfolio/sectors";
@@ -168,6 +168,22 @@ function tickerList(tickers: string[], shown = 4): string {
 
 const formatDay = (isoDate: string) =>
   new Date(`${isoDate}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** One sentence for the companies that share a first day and the price used before it. */
+function lateStartNotices(late: LateStart[], list: (tickers: string[]) => string): string[] {
+  const groups = new Map<string, LateStart[]>();
+  for (const item of late) {
+    const key = `${item.firstClose} ${item.atPurchasePrice}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups.values()].map((group) => {
+    const { firstClose, atPurchasePrice } = group[0];
+    const first = new Date(`${firstClose}T00:00:00Z`);
+    const day = `${first.getUTCDate()} ${first.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}`;
+    const used = atPurchasePrice ? "your purchase price" : "the nearest price on record";
+    return `${list(group.map((item) => item.ticker))}: no prices before ${day}, so ${used} is used until then.`;
+  });
+}
 
 type ContentView = "positions" | "transactions" | "watchlist" | "dipfinder";
 type QuickFilter =
@@ -604,7 +620,7 @@ function PortfolioEvolutionChart({
   const isLoading = isPortfolioLoading || pricesQuery.isLoading || ratesQuery.isLoading;
   const isError = pricesQuery.isError || ratesQuery.isError;
 
-  const { points: chartData, gain, missing, stale, noRate } = useMemo(() => {
+  const { points: chartData, gain, missing, stale, lateStart, noRate } = useMemo(() => {
     // Prices without their exchange rates, or the other way round, are not half
     // an answer: nothing is said until both are here.
     if (isLoading || isError) return NO_EVOLUTION;
@@ -641,6 +657,7 @@ function PortfolioEvolutionChart({
       ? `Partial result: the operations recorded for ${list(unexplained)} do not match the shares you hold.`
       : "",
     missing.length > 0 ? `Left out, no price history: ${list(missing)}.` : "",
+    ...lateStartNotices(lateStart, list),
     stale.length > 0 ? `No price on some days, so the last known one is used: ${list(stale)}.` : "",
     noRate.length > 0 ? `Left out, no exchange rate: ${noRate.join(", ")}.` : "",
   ].filter(Boolean);

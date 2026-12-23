@@ -23,6 +23,13 @@ export interface EvolutionPoint {
   benchmarkPct: number | null;
 }
 
+export interface LateStart {
+  ticker: string;
+  firstClose: string;
+  /** Every price used until then is what the user paid, and not a sale's or a later one. */
+  atPurchasePrice: boolean;
+}
+
 export interface Evolution {
   /** Empty when there are not two days to draw a line between. */
   points: EvolutionPoint[];
@@ -32,6 +39,8 @@ export interface Evolution {
   missing: string[];
   /** Companies valued for over a week at an old price, for want of a newer one. */
   stale: string[];
+  /** Companies held for over a week before their first close, valued at another price until then. */
+  lateStart: LateStart[];
   /** Currencies without an exchange rate, whose companies are left out too. */
   noRate: string[];
 }
@@ -50,7 +59,7 @@ type Line = Array<{ isoDate: string; portfolioPct: number }>;
 const EPSILON = 1e-9;
 const STALE_DAYS = 7;
 /** Nothing to draw and nothing to say. */
-export const NO_EVOLUTION: Evolution = { points: [], gain: null, missing: [], stale: [], noRate: [] };
+export const NO_EVOLUTION: Evolution = { points: [], gain: null, missing: [], stale: [], lateStart: [], noRate: [] };
 const daysBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000;
 
 function closesByDate(rows: Closes | undefined): Map<string, number> {
@@ -149,7 +158,7 @@ export function currentHoldings(positions: readonly Holding[], input: EvolutionI
     line.push({ isoDate, portfolioPct: (growth - 1) * 100 });
   }
 
-  return { points: withBenchmark(line, input, days), gain: null, missing, stale: [], noRate: [...noRate] };
+  return { points: withBenchmark(line, input, days), gain: null, missing, stale: [], lateStart: [], noRate: [...noRate] };
 }
 
 /**
@@ -245,8 +254,10 @@ export function myReturn(
 
   const missing = new Set<string>();
   const stale = new Set<string>();
+  const firstClose = new Map([...closes].map(([ticker, table]) => [ticker, [...table.keys()].sort()[0]]));
+  const beforeFirstClose = new Map<string, { bought: boolean; old: boolean }>();
   /** The last known price: a close or, without one, what was paid in an operation. */
-  const known = new Map<string, { price: number; currency: string; day: string }>();
+  const known = new Map<string, { price: number; currency: string; day: string; bought?: boolean }>();
   /** For opening shares without a close on their day: the first price that comes after it. */
   const firstPrice = (ticker: string) => {
     const close = closes.get(ticker)?.entries().next().value;
@@ -300,7 +311,9 @@ export function myReturn(
       const tx = events[nextEvent];
       const currency = tx.price_currency ?? currencyOf(tx.ticker);
       const last = known.get(tx.ticker);
-      if (tx.price > 0 && (!last || last.day < tx.isoDate)) known.set(tx.ticker, { price: tx.price, currency, day: tx.isoDate });
+      if (tx.price > 0 && (!last || last.day < tx.isoDate)) {
+        known.set(tx.ticker, { price: tx.price, currency, day: tx.isoDate, bought: tx.side === "buy" });
+      }
 
       const before = held.get(tx.ticker) ?? 0;
       const shares = tx.side === "buy" ? tx.shares : Math.min(tx.shares, before);
@@ -320,7 +333,13 @@ export function myReturn(
         if (isoDate >= start && !worthless.has(ticker)) missing.add(ticker);
         continue;
       }
-      if (isoDate >= start && daysBetween(price.day, isoDate) > STALE_DAYS) stale.add(ticker);
+      if (isoDate >= start) {
+        const old = daysBetween(price.day, isoDate) > STALE_DAYS;
+        if (isoDate < (firstClose.get(ticker) ?? "")) {
+          const so = beforeFirstClose.get(ticker);
+          beforeFirstClose.set(ticker, { bought: price.bought === true && so?.bought !== false, old: old || so?.old === true });
+        } else if (old) stale.add(ticker);
+      }
       value += convert(shares * price.price, price.currency, isoDate) ?? 0;
     }
 
@@ -341,6 +360,9 @@ export function myReturn(
     gain: line.length < 2 ? null : gain,
     missing: [...missing],
     stale: [...stale],
+    lateStart: [...beforeFirstClose]
+      .filter(([, { old }]) => old)
+      .map(([ticker, { bought }]) => ({ ticker, firstClose: firstClose.get(ticker)!, atPurchasePrice: bought })),
     noRate: [...noRate],
   };
 }
