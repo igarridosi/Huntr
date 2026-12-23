@@ -151,9 +151,13 @@ describe("the return of the operations", () => {
     expect(out).toMatchObject({ gain: 0, stale: ["GONE"], missing: [] });
   });
 
-  it("sets aside free shares that have no price", () => {
-    const out = myReturn([tx("buy", "A", 2, 1, 10), tx("buy", "WARRANT", 3, 2, 0), tx("sell", "WARRANT", 4, 2, 0)], history, SPY);
-    expect(out.missing).toEqual(["WARRANT"]);
+  it.each([
+    ["given and gone for nothing", [tx("buy", "WARRANT", 3, 2, 0), tx("sell", "WARRANT", 4, 2, 0)], []],
+    ["given and still held", [tx("buy", "WARRANT", 3, 2, 0)], ["WARRANT"]],
+    ["given, and only partly gone", [tx("buy", "WARRANT", 3, 2, 0), tx("sell", "WARRANT", 4, 1, 0)], ["WARRANT"]],
+  ])("sets aside free shares without a price: %s", (_, warrants, missing) => {
+    const out = myReturn([tx("buy", "A", 2, 1, 10), ...warrants], history, SPY);
+    expect(out.missing).toEqual(missing);
     expect(line(out)).toEqual([0, 10, 20, 20]);
   });
 });

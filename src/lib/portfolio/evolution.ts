@@ -255,6 +255,17 @@ export function myReturn(
     return trade ? { price: trade.price, currency: trade.price_currency ?? currencyOf(ticker) } : null;
   };
 
+  // Given for nothing and gone for nothing (warrants that expired): no price is
+  // missed, because there was never any money in them.
+  const worthless = new Set(events.map((tx) => tx.ticker));
+  const left = new Map<string, number>();
+  for (const o of openings) worthless.delete(o.ticker);
+  for (const tx of events) {
+    if (tx.price > 0 || (tx.total ?? 0) > 0) worthless.delete(tx.ticker);
+    left.set(tx.ticker, (left.get(tx.ticker) ?? 0) + (tx.side === "buy" ? tx.shares : -tx.shares));
+  }
+  for (const [ticker, shares] of left) if (Math.abs(shares) > SHARE_TOLERANCE) worthless.delete(ticker);
+
   const held = new Map<string, number>();
   const line: Line = [];
   let nextEvent = 0;
@@ -306,7 +317,7 @@ export function myReturn(
       if (shares <= EPSILON) continue;
       const price = known.get(ticker);
       if (!price) {
-        if (isoDate >= start) missing.add(ticker);
+        if (isoDate >= start && !worthless.has(ticker)) missing.add(ticker);
         continue;
       }
       if (isoDate >= start && daysBetween(price.day, isoDate) > STALE_DAYS) stale.add(ticker);
