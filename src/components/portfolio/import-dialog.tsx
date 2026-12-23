@@ -7,7 +7,9 @@ import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { ImportCsv, type ImportNotice } from "@/components/portfolio/import-csv";
 import { EMPTY_PASTE, ImportPaste, type PasteForm } from "@/components/portfolio/import-paste";
 import type { ImportedPosition, ImportMode } from "@/lib/portfolio/apply-import";
-import type { PortfolioImportResult, PortfolioPosition } from "@/types/portfolio";
+import type { ChosenTickers } from "@/components/portfolio/import-history";
+import type { BrokerHistory } from "@/lib/portfolio/broker-history";
+import type { Portfolio, PortfolioImportResult } from "@/types/portfolio";
 
 const TABS = [
   { key: "paste" as const, label: "Paste" },
@@ -52,10 +54,10 @@ function useKeepFocus(panelRef: RefObject<HTMLElement | null>) {
 interface ImportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** What the active portfolio holds now. */
-  positions: readonly PortfolioPosition[];
+  portfolio: Portfolio;
   onImportPositions: (positions: ImportedPosition[], mode: ImportMode) => void;
   onImportFile: (file: File) => Promise<PortfolioImportResult>;
+  onImportHistory: (history: BrokerHistory, tickers: ChosenTickers) => void;
   onNotify: (notice: ImportNotice) => void;
 }
 
@@ -86,9 +88,10 @@ function ImportPanel({
   titleId,
   form,
   onFormChange,
-  positions,
+  portfolio,
   onImportPositions,
   onImportFile,
+  onImportHistory,
   onNotify,
   onClose,
 }: Omit<ImportDialogProps, "open" | "onOpenChange"> & {
@@ -105,7 +108,7 @@ function ImportPanel({
     <>
       <DialogHeader className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 space-y-0 border-b border-wolf-border/40 px-5 py-4">
         <DialogTitle id={titleId} className="text-base">
-          Import positions
+          Import
         </DialogTitle>
         <div className="flex items-center gap-1">
           <SegmentedTabs items={TABS} value={tab} onChange={setTab} ariaLabel="Import from" size="sm" />
@@ -119,7 +122,9 @@ function ImportPanel({
           </button>
         </div>
         <DialogDescription className="w-full text-xs">
-          {tab === "paste" ? "You will see every position before anything is saved." : "A file is imported as soon as you choose it."}
+          {tab === "paste"
+            ? "You will see every position before anything is saved."
+            : "Your broker\u2019s history, or a file exported from Huntr."}
         </DialogDescription>
       </DialogHeader>
 
@@ -128,7 +133,7 @@ function ImportPanel({
         <ImportPaste
           form={form}
           onFormChange={onFormChange}
-          positions={positions}
+          positions={portfolio.positions}
           onImport={(imported, mode, notice) => {
             onImportPositions(imported, mode);
             onFormChange(EMPTY_PASTE);
@@ -137,7 +142,16 @@ function ImportPanel({
           }}
         />
       </div>
-      {tab === "csv" ? <ImportCsv onImportFile={onImportFile} onNotify={onNotify} onClose={onClose} /> : null}
+      <div className={tab === "csv" ? "contents" : "hidden"}>
+        <ImportCsv
+          portfolio={portfolio}
+          onImportFile={onImportFile}
+          onImportHistory={onImportHistory}
+          onPasteInstead={() => setTab("paste")}
+          onNotify={onNotify}
+          onClose={onClose}
+        />
+      </div>
     </>
   );
 }

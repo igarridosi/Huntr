@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, Trash2 } from "lucide-react";
+import { ArrowLeft, Trash2 } from "lucide-react";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Spinner } from "@/components/ui/spinner";
+import { Notice } from "@/components/portfolio/notice";
 import type { ImportNotice } from "@/components/portfolio/import-csv";
 import { applyImport, removedByReplace, type ImportedPosition, type ImportMode } from "@/lib/portfolio/apply-import";
 import { fetchRates, lookUpCompanies, rateCurrency, rateTo, type CompanyMatch, type Rates } from "@/lib/portfolio/import-lookup";
@@ -47,19 +48,6 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const money = (value: number, digits = 2) =>
   value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 6 : digits });
 const count = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 6 });
-
-function Notice({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
-  return (
-    <div
-      role="alert"
-      className="flex items-start gap-2.5 rounded-lg bg-golden-hour/10 px-3 py-2.5 text-xs leading-relaxed text-snow-peak ring-1 ring-inset ring-golden-hour/25"
-    >
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-golden-hour" aria-hidden />
-      <div className="min-w-0 flex-1">{children}</div>
-      {action}
-    </div>
-  );
-}
 
 /**
  * Pasting positions, in two steps: the text, then every row as it would be
@@ -300,11 +288,6 @@ function PreviewStep({
   const quoted = [...new Set(rows.flatMap((r) => (r.position && r.quoteCurrency !== currency ? [r.quoteCurrency!] : [])))];
   const exchanged = quoted.some((q) => rateCurrency(q)?.code !== currency);
 
-  // The portfolio page adds every value up as dollars, whatever it is quoted in.
-  const notDollars = [
-    ...new Set(rows.flatMap((r) => (r.position && r.quoteCurrency !== "USD" ? [`${r.position.ticker} (${r.quoteCurrency})`] : []))),
-  ];
-
   const importAll = () => {
     if (!canImport) return;
     const added = [...tickers].filter((t) => !held.has(t)).length;
@@ -378,13 +361,6 @@ function PreviewStep({
               <p className="mt-0.5">London prices are quoted in pence (GBp): paste them in pounds.</p>
             ) : null}
           </div>
-        ) : null}
-
-        {notDollars.length > 0 ? (
-          <Notice>
-            Portfolio totals do not convert currencies yet. {notDollars.join(", ")} will be counted as if quoted in dollars, so
-            the total value and the weights will be off.
-          </Notice>
         ) : null}
 
         {rows.length > 0 ? (

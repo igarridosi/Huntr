@@ -117,7 +117,7 @@ export interface PortfolioSummary {
 
 export interface PortfolioImportResult {
   success: boolean;
-  mode: "legacy" | "broker" | "unknown-format";
+  mode: "legacy" | "unknown-format";
   importedCount: number;
   skippedInvalidRows: number;
   skippedUnknownTickers: string[];

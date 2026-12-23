@@ -16,14 +16,14 @@ export function cn(...inputs: ClassValue[]) {
  */
 export function formatCurrency(
   value: number,
-  options?: { compact?: boolean; decimals?: number }
+  options?: { compact?: boolean; decimals?: number; currency?: string }
 ): string {
-  const { compact = false, decimals = 2 } = options ?? {};
+  const { compact = false, decimals = 2, currency = "USD" } = options ?? {};
 
   if (compact) {
     return new Intl.NumberFormat("en-US", {
       style: "currency",
-      currency: "USD",
+      currency,
       notation: "compact",
       maximumFractionDigits: decimals,
     }).format(value);
@@ -31,7 +31,7 @@ export function formatCurrency(
 
   return new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: "USD",
+    currency,
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(value);
