@@ -10,7 +10,6 @@ import {
   Landmark,
   Calculator,
   ChartColumnStacked,
-  BriefcaseBusiness,
   Settings,
   LogOut,
   LogIn,
@@ -21,6 +20,7 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { cn, enterDelay } from "@/lib/utils";
 import { ROUTES } from "@/lib/constants";
+import { PortfolioIcon } from "@/components/ui/portfolio-icon";
 import { Separator } from "@/components/ui/separator";
 import { TickerLogo } from "@/components/ui/ticker-logo";
 import { KoFiSupport } from "@/components/ui/kofi-support";
@@ -39,9 +39,9 @@ const navItems = [
   { label: "Chart Builder", href: ROUTES.APP_CHART_BUILDER, icon: ChartColumnStacked },
   { label: "Watchlists", href: ROUTES.APP_WATCHLISTS, icon: Star },
   { label: "Earnings", href: ROUTES.APP_EARNINGS, icon: CalendarClock },
+  { label: "Portfolios", href: ROUTES.APP_PORTFOLIOS, icon: PortfolioIcon },
   { label: "Tracks", href: ROUTES.APP_TRACKS, icon: Landmark },
   { label: "DCF Calculator", href: ROUTES.APP_DCF_CALCULATOR, icon: Calculator },
-  { label: "Portfolios", href: ROUTES.APP_PORTFOLIOS, icon: BriefcaseBusiness },
 ];
 
 export function MobileSidebar({ open, onClose, onSearchClick }: MobileSidebarProps) {

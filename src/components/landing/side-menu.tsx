@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import {
-  BriefcaseBusiness,
   CalendarDays,
   Grid2x2,
   HeartHandshake,
@@ -12,6 +11,7 @@ import {
   Radar,
   TrendingUp,
 } from "lucide-react";
+import { PortfolioIcon } from "@/components/ui/portfolio-icon";
 import { chromeOpacity, useIntroProgress } from "@/hooks/use-intro-progress";
 import { glideTo } from "@/components/landing/glide";
 
@@ -21,7 +21,7 @@ const menuItems = [
   { href: "#radar", label: "Opportunity Radar", icon: Radar },
   { href: "#dcf", label: "DCF Valuation", icon: TrendingUp },
   { href: "#earnings", label: "Earnings", icon: CalendarDays },
-  { href: "#portfolios", label: "Portfolios", icon: BriefcaseBusiness },
+  { href: "#portfolios", label: "Portfolios", icon: PortfolioIcon },
   { href: "#transparency", label: "Transparency", icon: HeartHandshake },
 ] as const;
 

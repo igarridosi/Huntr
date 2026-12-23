@@ -8,6 +8,8 @@ export interface StockProfile {
   name: string;
   sector: string;
   industry: string;
+  /** What Yahoo says it is: EQUITY, ETF, MUTUALFUND… */
+  quote_type?: string;
   exchange: string;
   currency: string;
   country: string;

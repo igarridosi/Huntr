@@ -84,6 +84,7 @@ async function importCsv(csv: string, positions: Portfolio["positions"]) {
     result,
     noMarketData: error instanceof MarketDataUnavailableError,
     unchanged: after === before && upsert.mock.calls.length === 0,
+    positions: after.portfolios[0].positions,
     shares: Object.fromEntries(after.portfolios[0].positions.map((p) => [p.ticker, p.shares])),
   };
 }
@@ -91,11 +92,6 @@ async function importCsv(csv: string, positions: Portfolio["positions"]) {
 const formats = {
   huntr: (rows: Array<[string, number]>) =>
     ["Ticker,Shares,Avg Cost,Added At,Notes", ...rows.map(([t, n]) => `${t},${n},50,2026-01-01,`)].join("\n"),
-  broker: (rows: Array<[string, number]>) =>
-    [
-      "Action,Time,ISIN,Ticker,Name,ID,No. of shares,Price / share",
-      ...rows.map(([t, n], i) => `Market ${n < 0 ? "sell" : "buy"},2026-02-0${i + 1} 10:00:00,X,${t},N,${i},${Math.abs(n)},50`),
-    ].join("\n"),
 };
 
 // Each import loads the server modules afresh, which a busy machine does slowly.
@@ -114,6 +110,18 @@ describe.each(Object.entries(formats))("importing a %s CSV", (_format, csv) => {
     const out = await importCsv(csv([["AAPL", 2], ["MSFT", 3]]), [position("KO", 5), position("AAPL", 1)]);
     expect(out.shares).toEqual({ KO: 5, AAPL: 3, MSFT: 3 });
     expect(out.result).toMatchObject({ success: true, skippedUnknownTickers: [] });
+  });
+
+  it("keeps what was paid for the positions it does not touch, and only for those", async () => {
+    yahoo();
+    const paid = { original_cost: 90, original_currency: "EUR" };
+    const { positions } = await importCsv("Ticker,Shares,Avg Cost\nKO,5,100", [
+      { ...position("AAPL", 5), ...paid },
+      { ...position("KO", 5), ...paid },
+    ]);
+    expect(positions.find((p) => p.ticker === "AAPL")).toMatchObject(paid);
+    expect(positions.find((p) => p.ticker === "KO")).toMatchObject({ shares: 10 });
+    expect(positions.find((p) => p.ticker === "KO")).not.toHaveProperty("original_cost");
   });
 
   it("changes nothing when Yahoo is down", async () => {
@@ -153,10 +161,10 @@ describe.each(Object.entries(formats))("importing a %s CSV", (_format, csv) => {
   });
 });
 
-it("a sale in the broker's file still closes the position, known or not", async () => {
-  yahoo({ TWTR: notFound });
-  const out = await importCsv(formats.broker([["TWTR", -4], ["KO", -2]]), [position("TWTR", 4), position("KO", 5)]);
-  expect(out.shares).toEqual({ KO: 3 });
+it("leaves a broker's history to its own preview", async () => {
+  yahoo();
+  const out = await importCsv("Action,Time,ISIN,Ticker,Name,ID,No. of shares,Price / share\nMarket buy,2026-02-01,X,AAPL,N,1,2,50", [position("KO", 5)]);
+  expect(out).toMatchObject({ unchanged: true, result: { mode: "unknown-format" } });
 });
 
 it("other callers of the profile and the quote still get null either way", async () => {

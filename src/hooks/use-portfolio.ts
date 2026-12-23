@@ -6,7 +6,16 @@ import { STALE_TIMES } from "@/lib/constants";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
 import { findKnownTickers, withSnapshots } from "@/lib/stock-snapshots";
+import { sectorGroups } from "@/lib/portfolio/sectors";
+import { applyImport, type ImportedPosition, type ImportMode } from "@/lib/portfolio/apply-import";
+import { addLot, costIn, originalOf, quotedLot, withoutOriginal } from "@/lib/portfolio/cost";
+import { useCloses } from "@/hooks/use-closes";
+import type { BrokerHistory } from "@/lib/portfolio/broker-history";
+import { mergeHistory } from "@/lib/portfolio/merge-history";
+import { converter, fxSymbols } from "@/lib/portfolio/prices";
 import type {
+  DisplayCurrency,
+  OpeningPosition,
   PortfolioStore,
   Portfolio,
   PortfolioPosition,
@@ -50,6 +59,7 @@ function normalizePortfolio(portfolio: Portfolio): Portfolio {
       : 0,
     cash: Number.isFinite(portfolio.cash) && (portfolio.cash ?? 0) >= 0 ? portfolio.cash : 0,
     show_cash: portfolio.show_cash === true,
+    ...(portfolio.currency !== undefined ? { currency: portfolio.currency === "EUR" ? "EUR" : "USD" } : {}),
   };
 }
 
@@ -177,6 +187,10 @@ function normalizeDividendYield(raw: number | null | undefined): number {
   return raw > 1 ? raw / 100 : raw;
 }
 
+// The same empty lists every time, so that nothing is worked out again for them.
+const NO_TRANSACTIONS: PortfolioTransaction[] = [];
+const NO_OPENING: OpeningPosition[] = [];
+
 // ---- Query Keys ----
 
 const PORTFOLIO_KEY = ["portfolio", "v1"] as const;
@@ -187,7 +201,10 @@ const PORTFOLIO_ENRICHED_KEY = ["portfolio", "enriched"] as const;
 function enrichPositions(
   positions: PortfolioPosition[],
   profiles: (import("@/types/stock").StockProfile | null)[],
-  quotes: (import("@/types/stock").StockQuote | null)[]
+  quotes: (import("@/types/stock").StockQuote | null)[],
+  /** From the currency a company is quoted in to the page's. Null without a rate. */
+  toDisplay: (amount: number, currency: string) => number | null = (amount) => amount,
+  display: DisplayCurrency = "USD"
 ): EnrichedPosition[] {
   // Total market value for weight calculation
   let totalMarketValue = 0;
@@ -195,8 +212,11 @@ function enrichPositions(
     const quote = quotes[i];
     const profile = profiles[i];
     const price = quote?.price ?? 0;
-    const market_value = price * pos.shares;
-    const cost_basis = pos.avg_cost * pos.shares;
+    const rate = toDisplay(1, quote?.currency || "USD");
+    const market_value = price * pos.shares * (rate ?? 0);
+    // What was paid in the page's own currency is not converted at all.
+    const paid = costIn(pos, display);
+    const cost_basis = rate === null ? 0 : paid !== null ? paid * pos.shares : pos.avg_cost * pos.shares * rate;
     const gain_loss = market_value - cost_basis;
     const gain_loss_percent = cost_basis > 0 ? gain_loss / cost_basis : 0;
     const dayChangePercent = quote?.day_change_percent ?? 0;
@@ -217,6 +237,7 @@ function enrichPositions(
       weight: 0, // computed below
       day_gain_loss,
       day_gain_loss_percent,
+      ...(rate === null ? { no_rate: true as const } : {}),
     };
   });
 
@@ -230,9 +251,9 @@ function enrichPositions(
 function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
   const total_market_value = positions.reduce((s, p) => s + p.market_value, 0);
   const total_cost_basis = positions.reduce((s, p) => s + p.cost_basis, 0);
-  const total_gain_loss = total_market_value - total_cost_basis;
-  const total_gain_loss_percent =
-    total_cost_basis > 0 ? total_gain_loss / total_cost_basis : 0;
+  const unrealized_gain_loss = total_market_value - total_cost_basis;
+  const unrealized_gain_loss_percent =
+    total_cost_basis > 0 ? unrealized_gain_loss / total_cost_basis : 0;
 
   const total_day_gain_loss = positions.reduce((s, p) => s + p.day_gain_loss, 0);
   const previousTotalValue = total_market_value - total_day_gain_loss;
@@ -240,11 +261,7 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
     previousTotalValue > 0 ? total_day_gain_loss / previousTotalValue : 0;
 
   // Sector allocation
-  const sector_allocation: Record<string, number> = {};
-  for (const p of positions) {
-    const sector = p.profile?.sector || "Unknown";
-    sector_allocation[sector] = (sector_allocation[sector] ?? 0) + p.weight;
-  }
+  const sector_allocation = Object.fromEntries(sectorGroups(positions).map((g) => [g.sector, g.weight]));
 
   // Weighted metrics
   let weighted_pe = 0;
@@ -266,8 +283,8 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
   return {
     total_market_value,
     total_cost_basis,
-    total_gain_loss,
-    total_gain_loss_percent,
+    unrealized_gain_loss,
+    unrealized_gain_loss_percent,
     total_day_gain_loss,
     total_day_gain_loss_percent,
     position_count: positions.length,
@@ -277,8 +294,6 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
     weighted_dividend_yield,
     weighted_beta,
     realized_gain_loss: 0,
-    unrealized_gain_loss: total_gain_loss,
-    total_return_gain_loss: total_gain_loss,
   };
 }
 
@@ -396,7 +411,8 @@ export function usePortfolio() {
           p.id === s.activePortfolioId
             ? {
                 ...p,
-                ...(cash !== undefined ? { cash } : {}),
+                // Typed in the currency the page is showing.
+                ...(cash !== undefined ? { cash, cash_currency: p.currency ?? "USD" } : {}),
                 ...(patch.show_cash !== undefined ? { show_cash: patch.show_cash } : {}),
               }
             : p
@@ -406,7 +422,27 @@ export function usePortfolio() {
     [updateStore]
   );
 
+  const setCurrency = useCallback(
+    (currency: DisplayCurrency) => {
+      updateStore((s) => ({
+        ...s,
+        portfolios: s.portfolios.map((p) => (p.id === s.activePortfolioId ? { ...p, currency } : p)),
+      }));
+    },
+    [updateStore]
+  );
+
   // ── Position CRUD ──
+
+  /** What a held company is quoted in, if its price has been read. Prices typed by hand are in it. */
+  const quoteCurrencyOf = useCallback(
+    (ticker: string) =>
+      queryClient
+        .getQueriesData<EnrichedPosition[]>({ queryKey: PORTFOLIO_ENRICHED_KEY })
+        .flatMap(([, held]) => held ?? [])
+        .find((p) => p.ticker === ticker)?.quote?.currency,
+    [queryClient]
+  );
 
   const addPosition = useCallback(
     (ticker: string, shares: number, avg_cost: number, added_at?: string, portfolioId?: string) => {
@@ -433,16 +469,12 @@ export function usePortfolio() {
           };
           if (existing) {
             // Average up/down: recalculate avg_cost
-            const totalShares = existing.shares + shares;
-            const totalCost = existing.avg_cost * existing.shares + avg_cost * shares;
-            const newAvgCost = totalShares > 0 ? totalCost / totalShares : 0;
+            const lot = quotedLot(shares, avg_cost, quoteCurrencyOf(upper));
             return {
               ...p,
               transaction_history: [...p.transaction_history, transaction],
               positions: p.positions.map((pos) =>
-                pos.ticker === upper
-                  ? { ...pos, shares: totalShares, avg_cost: newAvgCost }
-                  : pos
+                pos.ticker === upper ? addLot(pos, lot) : pos
               ),
             };
           }
@@ -463,7 +495,7 @@ export function usePortfolio() {
         }),
       }));
     },
-    [activePortfolioId, updateStore]
+    [activePortfolioId, quoteCurrencyOf, updateStore]
   );
 
   const updatePosition = useCallback(
@@ -476,7 +508,12 @@ export function usePortfolio() {
           return {
             ...p,
             positions: p.positions.map((pos) =>
-              pos.ticker === upper ? { ...pos, ...updates } : pos
+              pos.ticker !== upper
+                ? pos
+                : // A new average, typed in the quote currency, leaves the one paid behind.
+                  updates.avg_cost !== undefined && updates.avg_cost !== pos.avg_cost
+                  ? { ...withoutOriginal(pos), ...updates }
+                  : { ...pos, ...updates }
             ),
           };
         }),
@@ -543,16 +580,12 @@ export function usePortfolio() {
             };
 
             if (existing) {
-              const totalShares = existing.shares + shares;
-              const totalCost = existing.avg_cost * existing.shares + shares * price;
-              const newAvgCost = totalShares > 0 ? totalCost / totalShares : existing.avg_cost;
+              const lot = quotedLot(shares, price, quoteCurrencyOf(upper));
               return {
                 ...p,
                 transaction_history: [...p.transaction_history, transaction],
                 positions: p.positions.map((pos) =>
-                  pos.ticker === upper
-                    ? { ...pos, shares: totalShares, avg_cost: newAvgCost }
-                    : pos
+                  pos.ticker === upper ? addLot(pos, lot) : pos
                 ),
               };
             }
@@ -608,7 +641,7 @@ export function usePortfolio() {
         }),
       }));
     },
-    [activePortfolioId, updateStore]
+    [activePortfolioId, quoteCurrencyOf, updateStore]
   );
 
   const hasPosition = useCallback(
@@ -648,6 +681,33 @@ export function usePortfolio() {
     placeholderData: (previousData) => previousData,
   });
 
+  // ── Exchange rates ──
+
+  const currency: DisplayCurrency = activePortfolio?.currency ?? "USD";
+  // What the broker says each sale made, at the rate of its own day.
+  const realizedSales = useMemo(
+    () => (activePortfolio?.transaction_history ?? []).filter((tx) => tx.external_id && tx.side === "sell" && tx.realized_gain_loss !== 0),
+    [activePortfolio]
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  const recently = new Date(Date.parse(today) - 14 * 86_400_000).toISOString().slice(0, 10);
+  const ratesFrom = realizedSales.reduce((from, tx) => (tx.executed_at < from ? tx.executed_at.slice(0, 10) : from), recently);
+  const cashCurrency = activePortfolio?.cash_currency ?? "USD";
+  const ratesQuery = useCloses(
+    fxSymbols(
+      [
+        ...(enrichedQuery.data ?? []).map((p) => p.quote?.currency || "USD"),
+        ...realizedSales.map((tx) => tx.realized_currency),
+        // The scalar kept from operations entered by hand has always been read as dollars.
+        "USD",
+        cashCurrency,
+      ],
+      currency
+    ),
+    ratesFrom
+  );
+  const convert = useMemo(() => converter(currency, ratesQuery.data ?? {}), [currency, ratesQuery.data]);
+
   // Merge enriched data with latest store metadata
   const positions = useMemo<EnrichedPosition[]>(() => {
     const enriched = enrichedQuery.data ?? [];
@@ -657,34 +717,29 @@ export function usePortfolio() {
       activePortfolio.positions.map((p) => [p.ticker, p] as const)
     );
 
-    // Keep only positions that still exist in the store.
-    return enriched
-      .filter((e) => storeByTicker.has(e.ticker))
-      .map((e) => {
-        const storePos = storeByTicker.get(e.ticker);
-        if (!storePos) return e;
-      return {
-        ...e,
-        shares: storePos.shares,
-        avg_cost: storePos.avg_cost,
-        added_at: storePos.added_at,
-        notes: storePos.notes,
-      };
-      });
-  }, [enrichedQuery.data, activePortfolio]);
+    // Keep only positions that still exist in the store, and work their value
+    // out again: the prices are fetched per company, so buying more of one
+    // already held does not fetch anything.
+    const current = enriched.filter((e) => storeByTicker.has(e.ticker));
+    return enrichPositions(
+      current.map((e) => storeByTicker.get(e.ticker)!),
+      current.map((e) => e.profile),
+      current.map((e) => e.quote),
+      (amount, from) => convert(amount, from, today),
+      currency
+    );
+  }, [enrichedQuery.data, activePortfolio, convert, currency, today]);
 
   // ── Summary ──
 
   const summary = useMemo(() => {
     const base = computeSummary(positions);
-    const realized = activePortfolio?.realized_gain_loss ?? 0;
-    return {
-      ...base,
-      realized_gain_loss: realized,
-      unrealized_gain_loss: base.total_gain_loss,
-      total_return_gain_loss: realized + base.total_gain_loss,
-    };
-  }, [activePortfolio?.realized_gain_loss, positions]);
+    const realized = realizedSales.reduce(
+      (sum, tx) => sum + (convert(tx.realized_gain_loss, tx.realized_currency ?? "USD", tx.executed_at.slice(0, 10)) ?? 0),
+      convert(activePortfolio?.realized_gain_loss ?? 0, "USD", today) ?? 0
+    );
+    return { ...base, realized_gain_loss: realized };
+  }, [activePortfolio?.realized_gain_loss, convert, positions, realizedSales, today]);
 
   // ── Import / Export ──
 
@@ -701,6 +756,30 @@ export function usePortfolio() {
     return [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
   }, [activePortfolio]);
 
+  /** Pasted positions, checked and converted already. One write for all of them. */
+  const importPositions = useCallback(
+    (imported: ImportedPosition[], mode: ImportMode) => {
+      const now = new Date().toISOString();
+      updateStore((s) => ({
+        ...s,
+        portfolios: s.portfolios.map((p) => (p.id === activePortfolioId ? applyImport(p, imported, mode, now) : p)),
+      }));
+    },
+    [activePortfolioId, updateStore]
+  );
+
+  /** A broker's history, already previewed. One write; the positions stay as they are. */
+  const importHistory = useCallback(
+    (history: BrokerHistory, tickers: Record<string, string | null>) => {
+      updateStore((s) => ({
+        ...s,
+        portfolios: s.portfolios.map((p) => (p.id === activePortfolioId ? mergeHistory(p, history, tickers).portfolio : p)),
+      }));
+    },
+    [activePortfolioId, updateStore]
+  );
+
+  /** Huntr's own export. */
   const importFromCSV = useCallback(
     async (csv: string): Promise<PortfolioImportResult> => {
       const rows = parseCSVRows(csv);
@@ -763,18 +842,20 @@ export function usePortfolio() {
             const merged = new Map(
               p.positions.map((pos) => [
                 pos.ticker,
-                { shares: pos.shares, totalCost: pos.shares * pos.avg_cost, notes: pos.notes },
+                { shares: pos.shares, totalCost: pos.shares * pos.avg_cost, notes: pos.notes, original: originalOf(pos) },
               ])
             );
 
             for (const row of validRows) {
-              const current = merged.get(row.ticker) ?? { shares: 0, totalCost: 0, notes: "" };
+              const current = merged.get(row.ticker) ?? { shares: 0, totalCost: 0, notes: "", original: {} };
               const totalShares = current.shares + row.shares;
               const totalCost = current.totalCost + row.shares * row.avg_cost;
               merged.set(row.ticker, {
                 shares: totalShares,
                 totalCost,
                 notes: current.notes,
+                // The file does not say what currency was paid.
+                original: {},
               });
             }
 
@@ -783,6 +864,7 @@ export function usePortfolio() {
                 ticker,
                 shares: value.shares,
                 avg_cost: value.shares > 0 ? value.totalCost / value.shares : 0,
+                ...value.original,
                 added_at: new Date().toISOString(),
                 notes: value.notes,
               }))
@@ -799,150 +881,6 @@ export function usePortfolio() {
           skippedInvalidRows,
           skippedUnknownTickers: unknown,
           replacedPortfolio: false,
-        };
-      }
-
-      // Format B (broker transactions CSV):
-      // Action,Time,ISIN,Ticker,Name,ID,No. of shares,Price / share,...
-      const actionIdx = headers.indexOf("action");
-      const timeIdx = headers.indexOf("time");
-      const brokerTickerIdx = headers.indexOf("ticker");
-      const brokerSharesIdx = headers.indexOf("no. of shares");
-      const brokerPriceIdx = headers.indexOf("price / share");
-
-      if (
-        actionIdx >= 0 &&
-        brokerTickerIdx >= 0 &&
-        brokerSharesIdx >= 0 &&
-        brokerPriceIdx >= 0
-      ) {
-        type RunningPos = { shares: number; totalCost: number };
-        const running = new Map<string, RunningPos>();
-        let realizedGainLoss = activePortfolio?.realized_gain_loss ?? 0;
-
-        // Start from existing active positions so imports can extend/update them.
-        for (const pos of activePortfolio?.positions ?? []) {
-          running.set(pos.ticker, {
-            shares: pos.shares,
-            totalCost: pos.shares * pos.avg_cost,
-          });
-        }
-
-        const txRows = [...rows.slice(1)];
-        if (timeIdx >= 0) {
-          txRows.sort((a, b) => {
-            const tA = Date.parse(a[timeIdx] ?? "");
-            const tB = Date.parse(b[timeIdx] ?? "");
-            if (Number.isNaN(tA) || Number.isNaN(tB)) return 0;
-            return tA - tB;
-          });
-        }
-
-        const importedTransactions: PortfolioTransaction[] = [];
-
-        for (const cols of txRows) {
-          const action = (cols[actionIdx] ?? "").trim().toLowerCase();
-          const ticker = (cols[brokerTickerIdx] ?? "").trim().toUpperCase();
-          const shares = parseFloat(cols[brokerSharesIdx] ?? "0");
-          const price = parseFloat(cols[brokerPriceIdx] ?? "0");
-          const txDateRaw = timeIdx >= 0 ? (cols[timeIdx] ?? "") : "";
-          const parsedTxDate = txDateRaw ? new Date(txDateRaw) : new Date();
-          const executedAt = Number.isNaN(parsedTxDate.getTime())
-            ? new Date().toISOString()
-            : parsedTxDate.toISOString();
-
-          if (!ticker || !Number.isFinite(shares) || shares <= 0 || !Number.isFinite(price) || price <= 0) {
-            continue;
-          }
-
-          const current = running.get(ticker) ?? { shares: 0, totalCost: 0 };
-
-          if (action.includes("buy")) {
-            current.totalCost += shares * price;
-            current.shares += shares;
-            running.set(ticker, current);
-            importedTransactions.push({
-              id: uid(),
-              ticker,
-              side: "buy",
-              shares,
-              price,
-              executed_at: executedAt,
-              realized_gain_loss: 0,
-            });
-            continue;
-          }
-
-          if (action.includes("sell")) {
-            // Reduce position using moving-average cost basis.
-            if (current.shares <= 0) continue;
-            const sellShares = Math.min(shares, current.shares);
-            const avgCost = current.shares > 0 ? current.totalCost / current.shares : 0;
-            const realized = (price - avgCost) * sellShares;
-            realizedGainLoss += realized;
-            current.shares -= sellShares;
-            current.totalCost -= sellShares * avgCost;
-
-            importedTransactions.push({
-              id: uid(),
-              ticker,
-              side: "sell",
-              shares: sellShares,
-              price,
-              executed_at: executedAt,
-              realized_gain_loss: realized,
-            });
-
-            if (current.shares <= 1e-9) {
-              running.delete(ticker);
-            } else {
-              running.set(ticker, current);
-            }
-          }
-        }
-
-        const importedPositions: PortfolioPosition[] = Array.from(running.entries())
-          .map(([ticker, pos]) => {
-            const avg_cost = pos.shares > 0 ? pos.totalCost / pos.shares : 0;
-            return {
-              ticker,
-              shares: pos.shares,
-              avg_cost,
-              added_at: new Date().toISOString(),
-              notes: "",
-            };
-          })
-          .filter((p) => p.shares > 0 && (p.avg_cost > 0 || held.has(p.ticker)));
-
-        // Only what the file brings needs looking up.
-        const traded = new Set(importedTransactions.map((t) => t.ticker));
-        const { known, unknown } = await validateKnownTickers(
-          importedPositions.map((p) => p.ticker).filter((ticker) => traded.has(ticker))
-        );
-
-        const filteredPositions = importedPositions.filter((p) => known.has(p.ticker) || held.has(p.ticker));
-
-        updateStore((s) => ({
-          ...s,
-          portfolios: s.portfolios.map((p) =>
-            p.id === activePortfolioId
-              ? {
-                  ...p,
-                  positions: filteredPositions,
-                  realized_gain_loss: realizedGainLoss,
-                  transaction_history: importedTransactions,
-                }
-              : p
-          ),
-        }));
-
-        return {
-          success: filteredPositions.length > 0,
-          mode: "broker",
-          importedCount: filteredPositions.length,
-          skippedInvalidRows: 0,
-          skippedUnknownTickers: unknown,
-          replacedPortfolio: true,
         };
       }
 
@@ -968,7 +906,8 @@ export function usePortfolio() {
     isLoading:
       isAuthLoading ||
       storeQuery.isLoading ||
-      (enrichedQuery.isLoading && positions.length === 0 && activeTickers.length > 0),
+      (enrichedQuery.isLoading && positions.length === 0 && activeTickers.length > 0) ||
+      ratesQuery.isLoading,
     isError: enrichedQuery.isError,
 
     // Portfolio management
@@ -979,7 +918,11 @@ export function usePortfolio() {
     createPortfolio,
     renamePortfolio,
     deletePortfolio,
-    cash: activePortfolio?.cash ?? 0,
+    currency,
+    setCurrency,
+    /** Companies the totals leave out, for want of an exchange rate. */
+    noRate: ratesQuery.isLoading ? [] : positions.filter((p) => p.no_rate).map((p) => p.ticker),
+    cash: convert(activePortfolio?.cash ?? 0, cashCurrency, today) ?? 0,
     showCash: activePortfolio?.show_cash === true,
     setCash,
 
@@ -988,11 +931,14 @@ export function usePortfolio() {
     updatePosition,
     removePosition,
     applyTransaction,
-    transactionHistory: activePortfolio?.transaction_history ?? [],
+    transactionHistory: activePortfolio?.transaction_history ?? NO_TRANSACTIONS,
+    opening: activePortfolio?.opening_positions ?? NO_OPENING,
     hasPosition,
 
     // Import/Export
     exportToCSV,
     importFromCSV,
+    importPositions,
+    importHistory,
   };
 }

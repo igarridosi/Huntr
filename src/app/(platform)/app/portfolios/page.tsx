@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { useState, useMemo, useCallback, useContext, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
-  BriefcaseBusiness,
   Plus,
   Trash2,
   Pencil,
@@ -16,7 +15,6 @@ import {
   X,
   Download,
   Upload,
-  PieChart,
   BarChart3,
   ArrowUpDown,
   AlertTriangle,
@@ -25,6 +23,7 @@ import {
   Shield,
   DollarSign,
   Activity,
+  HandCoins,
   Target,
   Star,
   Info,
@@ -52,9 +51,6 @@ import {
   Tooltip,
   CartesianGrid,
   ReferenceLine,
-  PieChart as RechartsPieChart,
-  Pie,
-  Cell,
 } from "recharts";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -69,24 +65,34 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { PortfolioIcon } from "@/components/ui/portfolio-icon";
 import { TickerLogo } from "@/components/ui/ticker-logo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FeedbackToast, type FeedbackToastVariant } from "@/components/ui/feedback-toast";
 import { DipFinderPanel } from "@/components/dip-finder/dip-finder-panel";
+import { ImportDialog } from "@/components/portfolio/import-dialog";
+import { PortfolioMap } from "@/components/portfolio/portfolio-map";
 import { PortfolioCorrelation } from "@/components/portfolio/portfolio-correlation";
 import { PriceGhost } from "@/components/stock/price-ghost";
 import { SectionTitle } from "@/components/portfolio/section-title";
 import { usePortfolio } from "@/hooks/use-portfolio";
+import { MoneyCurrency, useMoney } from "@/components/portfolio/money";
+import { formatAvgCost } from "@/lib/portfolio/cost";
+import { useCloses } from "@/hooks/use-closes";
+import { currentHoldings, myReturn, NO_EVOLUTION, tickersSince, unexplainedShares, type EvolutionPoint } from "@/lib/portfolio/evolution";
+import { converter, formatQuote, fxSymbols, type Convert } from "@/lib/portfolio/prices";
+import { smallTradeTickers } from "@/lib/portfolio/small-trades";
+import { sectorGroups } from "@/lib/portfolio/sectors";
 import { useWatchlist } from "@/hooks/use-watchlist";
-import { useBatchDailyHistory, useBatchPeriodPerformance, useSearch } from "@/hooks/use-stock-data";
+import { useBatchPeriodPerformance, useSearch } from "@/hooks/use-stock-data";
 import { formatCurrency, formatPercent, cn, enterDelay } from "@/lib/utils";
 import { useChartColors } from "@/hooks/use-chart-colors";
 import { useSupabase } from "@/providers/supabase-provider";
-import { MarketDataUnavailableError } from "@/lib/stock-snapshots";
 import { ROUTES } from "@/lib/constants";
 import type {
+  DisplayCurrency,
   EnrichedPosition,
-  PortfolioImportResult,
+  OpeningPosition,
   PortfolioSummary,
   PortfolioTransaction,
 } from "@/types/portfolio";
@@ -122,6 +128,47 @@ const RANGE_ITEMS = [
   { key: "1Y" as const, label: "1Y" },
   { key: "ALL" as const, label: "ALL" },
 ];
+const HOLDINGS_RANGE_ITEMS = RANGE_ITEMS.filter((item) => item.key !== "ALL");
+
+/** What the evolution chart compares with the S&P 500. */
+type EvolutionMode = "return" | "holdings";
+const EVOLUTION_MODES: Record<EvolutionMode, { label: string; description: string }> = {
+  holdings: { label: "Current holdings", description: "How today\u2019s holdings would have done. Not your actual return." },
+  return: { label: "My return", description: "Time-weighted, from your operations. Dividends not included." },
+};
+const EVOLUTION_MODE_ITEMS = (["holdings", "return"] as const).map((key) => ({ key, label: EVOLUTION_MODES[key].label }));
+const BENCHMARK = "SPY";
+const CURRENCY_ITEMS = [
+  { key: "USD" as const, label: "USD" },
+  { key: "EUR" as const, label: "EUR" },
+];
+
+const isoDay = (at: Date) => at.toISOString().slice(0, 10);
+
+/** The day each range is measured from. Null for all of the history. */
+function rangeStart(range: PerformanceRange, today: string): string | null {
+  const at = new Date(`${today}T00:00:00Z`);
+  if (range === "ALL") return null;
+  if (range === "YTD") return `${at.getUTCFullYear() - 1}-12-31`;
+  if (range === "1W") at.setUTCDate(at.getUTCDate() - 7);
+  if (range === "1M") at.setUTCMonth(at.getUTCMonth() - 1);
+  if (range === "1Y") at.setUTCFullYear(at.getUTCFullYear() - 1);
+  return isoDay(at);
+}
+
+/** Enough before a day for there to be a close, whatever the holidays. */
+const shortlyBefore = (day: string) => isoDay(new Date(Date.parse(day) - 10 * 86_400_000));
+
+/** "AAPL, KO and 3 more": a warning, not an inventory. */
+function tickerList(tickers: string[], shown = 4): string {
+  return tickers.length <= shown + 1
+    ? tickers.join(", ")
+    : `${tickers.slice(0, shown).join(", ")} and ${tickers.length - shown} more`;
+}
+
+const formatDay = (isoDate: string) =>
+  new Date(`${isoDate}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
 type ContentView = "positions" | "transactions" | "watchlist" | "dipfinder";
 type QuickFilter =
   | "all"
@@ -396,7 +443,7 @@ function EditPositionDialog({
                 />
               </div>
               <div>
-                <label className="text-[11px] text-mist mb-1 block">Avg Cost ($)</label>
+                <label className="text-[11px] text-mist mb-1 block">Avg Cost ({position.quote?.currency || "USD"})</label>
                 <Input
                   type="number"
                   step="any"
@@ -435,21 +482,22 @@ function EditPositionDialog({
                 <div>
                   <p className="text-mist">Market Value</p>
                   <p className="font-mono text-snow-peak">
-                    {formatCurrency((parseFloat(shares) || 0) * (position.quote?.price ?? 0))}
+                    {formatQuote((parseFloat(shares) || 0) * (position.quote?.price ?? 0), position.quote?.currency)}
                   </p>
                 </div>
                 <div>
                   <p className="text-mist">Cost Basis</p>
                   <p className="font-mono text-snow-peak">
-                    {formatCurrency((parseFloat(shares) || 0) * (parseFloat(avgCost) || 0))}
+                    {formatQuote((parseFloat(shares) || 0) * (parseFloat(avgCost) || 0), position.quote?.currency)}
                   </p>
                 </div>
                 <div>
                   <p className="text-mist">Unrealized</p>
                   <p className="font-mono text-snow-peak">
-                    {formatCurrency(
+                    {formatQuote(
                       ((parseFloat(shares) || 0) * (position.quote?.price ?? 0)) -
-                        ((parseFloat(shares) || 0) * (parseFloat(avgCost) || 0))
+                        ((parseFloat(shares) || 0) * (parseFloat(avgCost) || 0)),
+                      position.quote?.currency
                     )}
                   </p>
                 </div>
@@ -486,206 +534,35 @@ function EditPositionDialog({
 }
 
 // ═══════════════════════════════════════════════════════
-// IMPORT CSV DIALOG
-// ═══════════════════════════════════════════════════════
-
-function ImportCsvDialog({
-  open,
-  onOpenChange,
-  onImportFile,
-  onNotify,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onImportFile: (file: File) => Promise<PortfolioImportResult>;
-  onNotify: (payload: {
-    title: string;
-    message?: string;
-    variant: FeedbackToastVariant;
-  }) => void;
-}) {
-  const [isDragActive, setIsDragActive] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleFile = useCallback(
-    async (file: File) => {
-      if (!file.name.toLowerCase().endsWith(".csv")) {
-        onNotify({
-          title: "Import failed",
-          message: "Please upload a .csv file.",
-          variant: "error",
-        });
-        onOpenChange(false);
-        return;
-      }
-      setIsImporting(true);
-      try {
-        const result = await onImportFile(file);
-
-        if (result.mode === "unknown-format") {
-          onNotify({
-            title: "Unsupported CSV structure",
-            message: "Use Huntr export format or Trading 212 transaction export.",
-            variant: "error",
-          });
-          return;
-        }
-
-        if (result.importedCount === 0) {
-          const suffix = result.skippedUnknownTickers.length
-            ? ` Unknown tickers: ${result.skippedUnknownTickers.join(", ")}.`
-            : "";
-          onNotify({
-            title: "No positions imported",
-            message: `No valid rows were found.${suffix}`,
-            variant: "warning",
-          });
-          return;
-        }
-
-        const skippedUnknownMessage = result.skippedUnknownTickers.length
-          ? ` Not found in Huntr: ${result.skippedUnknownTickers.join(", ")}.`
-          : "";
-
-        onNotify({
-          title: "CSV imported correctly",
-          message: `${result.importedCount} positions imported.${skippedUnknownMessage}`,
-          variant: result.skippedUnknownTickers.length ? "warning" : "success",
-        });
-      } catch (error) {
-        onNotify({
-          title: "Import failed",
-          message:
-            error instanceof MarketDataUnavailableError
-              ? "Market data is unavailable right now, so nothing was changed. Please try again in a few minutes."
-              : "Please verify the CSV format and try again.",
-          variant: "error",
-        });
-      } finally {
-        setIsImporting(false);
-        onOpenChange(false);
-      }
-    },
-    [onImportFile, onNotify, onOpenChange]
-  );
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        onOpenChange(nextOpen);
-        if (!nextOpen) {
-          setIsDragActive(false);
-          setIsImporting(false);
-        }
-      }}
-    >
-      <DialogContent className="max-w-2xl p-0 overflow-hidden">
-        <DialogHeader className="px-5 py-4 border-b border-wolf-border/40">
-          <DialogTitle className="text-base">Import Portfolio CSV</DialogTitle>
-          <DialogDescription className="text-xs">
-            Drag and drop your file or select it manually.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="p-5 space-y-4">
-          <Input
-            ref={inputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            aria-label="Select CSV file to import"
-            title="Select CSV file to import"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              await handleFile(file);
-              e.target.value = "";
-            }}
-          />
-
-          <div
-            className={cn(
-              "rounded-xl border-2 border-dashed p-8 text-center transition-colors",
-              isDragActive
-                ? "border-sunset-orange bg-sunset-orange/10"
-                : "border-wolf-border/60 bg-snow-peak/[0.03]"
-            )}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragActive(true);
-            }}
-            onDragLeave={(e) => {
-              e.preventDefault();
-              setIsDragActive(false);
-            }}
-            onDrop={async (e) => {
-              e.preventDefault();
-              setIsDragActive(false);
-              const file = e.dataTransfer.files?.[0];
-              if (!file) return;
-              await handleFile(file);
-            }}
-          >
-            <Upload className="w-7 h-7 text-sunset-orange mx-auto mb-3" />
-            <p className="text-sm font-semibold text-snow-peak">Drop your CSV here</p>
-            <p className="text-xs text-mist mt-1">or click to browse files</p>
-            <Button
-              type="button"
-              variant="ghost"
-              className="mt-3"
-              onClick={() => inputRef.current?.click()}
-              disabled={isImporting}
-            >
-              {isImporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              Select CSV
-            </Button>
-          </div>
-
-          <div className="rounded-lg ring-1 ring-inset ring-wolf-border/40 bg-snow-peak/[0.04] p-4 space-y-2">
-            <p className="text-xs font-semibold text-snow-peak">Supported CSV structures</p>
-            <p className="text-[11px] text-mist">
-              1. Huntr export format: <span className="font-mono">Ticker,Shares,Avg Cost,Added At,Notes</span>
-            </p>
-            <p className="text-[11px] text-mist">
-              2. Broker transactions format: 
-            </p>
-            <p className="text-[11px] text-mist">
-              Action,Time,ISIN,Ticker,Name,ID,No. of shares,Price / share
-            </p>
-            <p className="font-mono text-[11px] text-mist">
-              Buy,2024-03-05 14:20:00,US67066G1040,NVDA,NVIDIA Corporation,TXN-0008,10,822.10
-              Sell,2024-03-10 11:05:00,NL0010273215,ASML,ASML Holding N.V.,TXN-0009,2,910.00
-              Buy,2024-03-15 15:45:00,US88160R1014,TSLA,Tesla Inc.,TXN-0010,25,175.30
-            </p>
-            <p className="text-[11px] text-sunset-orange">
-              Trading 212 users: no changes needed, your exported CSV is already compatible.
-            </p>
-          </div>
-          <div className="flex justify-end">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ═══════════════════════════════════════════════════════
 // PORTFOLIO EVOLUTION CHART
 // ═══════════════════════════════════════════════════════
 
 function PortfolioEvolutionChart({
+  portfolioId,
   positions,
   transactionHistory,
+  opening,
+  currency,
+  isLoading: isPortfolioLoading,
 }: {
+  opening: OpeningPosition[];
+  currency: DisplayCurrency;
+  portfolioId: string;
   positions: EnrichedPosition[];
+  isLoading: boolean;
   transactionHistory: PortfolioTransaction[];
 }) {
-  const [range, setRange] = useState<PerformanceRange>("YTD");
+  // The mode is chosen per portfolio: until the user picks one, it is their
+  // own return if there are operations to work it out from.
+  const [choice, setChoice] = useState<{ portfolioId: string; mode: EvolutionMode } | null>(null);
+  const hasOperations = transactionHistory.length > 0;
+  const mode = choice?.portfolioId === portfolioId ? choice.mode : hasOperations ? "return" : "holdings";
+  const setMode = (next: EvolutionMode) => setChoice({ portfolioId, mode: next });
+
+  // Ten years of today's holdings says little about the holdings, so that
+  // range is only for the user's own return.
+  const [chosenRange, setRange] = useState<PerformanceRange>("YTD");
+  const range = mode === "holdings" && chosenRange === "ALL" ? "1Y" : chosenRange;
   const [compareBenchmark, setCompareBenchmark] = useState(true);
   const prefersReducedMotion = usePrefersReducedMotion();
   // Long enough to read as a sweep, short enough never to delay reading the
@@ -693,290 +570,84 @@ function PortfolioEvolutionChart({
   const chartAnimationDuration = prefersReducedMotion ? 0 : 520;
   const c = useChartColors();
 
+  const today = isoDay(new Date());
+  const from = rangeStart(range, today);
   const tickers = useMemo(
     () =>
-      Array.from(
-        new Set([
-          ...positions.map((p) => p.ticker.toUpperCase()),
-          ...transactionHistory.map((tx) => tx.ticker.toUpperCase()),
-        ])
-      ),
-    [positions, transactionHistory]
+      mode === "return"
+        ? hasOperations
+          ? tickersSince(transactionHistory, opening, from)
+          : []
+        : [...new Set(positions.map((p) => p.ticker.toUpperCase()))],
+    [from, hasOperations, mode, opening, positions, transactionHistory]
   );
-  const benchmarkTicker = "SPY";
-
-  const { data: historyByTicker = {}, isLoading } = useBatchDailyHistory(
-    [...tickers, benchmarkTicker],
-    range,
-    tickers.length > 0
+  // The prices first: only they say which exchange rates are needed.
+  const pricesFrom = shortlyBefore(
+    from ??
+      [...transactionHistory.map((tx) => tx.executed_at.slice(0, 10)), ...opening.map((o) => o.date)].sort()[0] ??
+      today
   );
+  const pricesQuery = useCloses(tickers.length > 0 ? [...tickers, BENCHMARK] : [], pricesFrom);
+  const ratesQuery = useCloses(
+    pricesQuery.data
+      ? fxSymbols(
+          [
+            ...Object.values(pricesQuery.data).map((p) => p.currency),
+            ...(mode === "return" ? transactionHistory.flatMap((tx) => [tx.price_currency, tx.total_currency]) : []),
+            "USD",
+          ],
+          currency
+        )
+      : [],
+    pricesFrom
+  );
+  const isLoading = isPortfolioLoading || pricesQuery.isLoading || ratesQuery.isLoading;
+  const isError = pricesQuery.isError || ratesQuery.isError;
 
-  const chartData = useMemo(() => {
-    if (tickers.length === 0) return [];
+  const { points: chartData, gain, missing, stale, noRate } = useMemo(() => {
+    // Prices without their exchange rates, or the other way round, are not half
+    // an answer: nothing is said until both are here.
+    if (isLoading || isError) return NO_EVOLUTION;
+    const prices = { ...pricesQuery.data, ...ratesQuery.data };
+    const input = { prices, benchmark: BENCHMARK, convert: converter(currency, prices), from };
+    return mode === "return" ? myReturn(transactionHistory, opening, input) : currentHoldings(positions, input);
+  }, [currency, from, isError, isLoading, mode, opening, positions, pricesQuery.data, ratesQuery.data, transactionHistory]);
+  const money = useMoney();
+  // Operations of a company without a ticker go under its ISIN: its name says more.
+  const names = useMemo(
+    () => new Map(transactionHistory.flatMap((tx) => (tx.isin && tx.ticker === tx.isin && tx.name ? [[tx.ticker, tx.name] as const] : []))),
+    [transactionHistory]
+  );
+  const list = (found: string[]) => tickerList(found.map((t) => names.get(t) ?? t));
 
-    const toIsoDate = (rawDate: string) => {
-      const parsed = new Date(rawDate);
-      return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().slice(0, 10);
-    };
+  // Null when there is nothing to say, which is not the same as 0%.
+  const last = chartData.at(-1);
+  // All of it is not since ever: it is since the first day there is anything to go by.
+  const rangeLabel =
+    range !== "ALL"
+      ? range
+      : chartData[0]
+        ? `since ${new Date(`${chartData[0].isoDate}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })}`
+        : "since the start";
+  const portfolioReturn = last?.portfolioPct ?? null;
+  const benchmarkReturn = last?.benchmarkPct ?? null;
 
-    const baseEvents = transactionHistory.length > 0
-      ? transactionHistory
-      : positions.map((p) => ({
-          id: `fallback-${p.ticker}`,
-          ticker: p.ticker,
-          side: "buy" as const,
-          shares: p.shares,
-          price: p.avg_cost,
-          executed_at: p.added_at,
-          realized_gain_loss: 0,
-        }));
-
-    // Repair incomplete histories (common on migrated/localStorage portfolios)
-    // so reconstructed shares match current live positions in all environments.
-    const netSharesByTicker = new Map<string, number>();
-    for (const tx of baseEvents) {
-      const ticker = tx.ticker.toUpperCase();
-      const current = netSharesByTicker.get(ticker) ?? 0;
-      const delta = tx.side === "buy" ? tx.shares : -tx.shares;
-      netSharesByTicker.set(ticker, current + delta);
-    }
-
-    const syntheticAdjustments = positions
-      .map((position) => {
-        const ticker = position.ticker.toUpperCase();
-        const net = netSharesByTicker.get(ticker) ?? 0;
-        const diff = position.shares - net;
-
-        if (Math.abs(diff) <= 1e-9) return null;
-
-        return {
-          id: `synthetic-adjust-${ticker}`,
-          ticker,
-          side: diff > 0 ? ("buy" as const) : ("sell" as const),
-          shares: Math.abs(diff),
-          price: position.avg_cost,
-          executed_at: toIsoDate(position.added_at) ? position.added_at : new Date().toISOString(),
-          realized_gain_loss: 0,
-        };
-      })
-      .filter((tx): tx is NonNullable<typeof tx> => tx !== null);
-
-    const txEvents = [...baseEvents, ...syntheticAdjustments]
-      .map((tx) => {
-        return {
-          ...tx,
-          isoDate: toIsoDate(tx.executed_at),
-        };
-      })
-      .filter((tx) => tx.isoDate.length > 0)
-      .sort((a, b) => {
-        const byDate = a.isoDate.localeCompare(b.isoDate);
-        if (byDate !== 0) return byDate;
-        if (a.side === b.side) return 0;
-        return a.side === "buy" ? -1 : 1;
-      });
-
-    const dates = new Set<string>();
-    const closesByTicker = new Map<string, Map<string, number>>();
-
-    for (const ticker of tickers) {
-      const rows = historyByTicker[ticker] ?? [];
-      if (rows.length < 2) continue;
-
-      const closeMap = new Map<string, number>();
-      rows.forEach((row) => {
-        if (Number.isFinite(row.close) && row.close > 0) {
-          closeMap.set(row.date, row.close);
-          dates.add(row.date);
-        }
-      });
-
-      if (closeMap.size > 1) {
-        closesByTicker.set(ticker, closeMap);
-      }
-    }
-
-    const tickersWithHistory = new Set(closesByTicker.keys());
-
-    const benchmarkRows = historyByTicker[benchmarkTicker] ?? [];
-    const benchmarkCloseMap = new Map<string, number>();
-    benchmarkRows.forEach((row) => {
-      if (Number.isFinite(row.close) && row.close > 0) {
-        benchmarkCloseMap.set(row.date, row.close);
-        dates.add(row.date);
-      }
-    });
-
-    const orderedDates = Array.from(dates).sort((a, b) => a.localeCompare(b));
-    if (orderedDates.length < 2) return [];
-
-    const allStartDate = (() => {
-      if (range !== "ALL") return null;
-
-      const positionDates = positions
-        .map((p) => toIsoDate(p.added_at))
-        .filter((d): d is string => d.length > 0);
-
-      const dates = [...txEvents.map((tx) => tx.isoDate), ...positionDates].sort((a, b) => a.localeCompare(b));
-
-      return dates[0] ?? null;
-    })();
-
-    const filteredDates = allStartDate
-      ? orderedDates.filter((d) => d >= allStartDate)
-      : orderedDates;
-
-    const effectiveDates = filteredDates.length >= 2 ? filteredDates : orderedDates;
-
-    if (effectiveDates.length < 2) return [];
-
-    const lastCloseByTicker = new Map<string, number>();
-    const liveSharesByTicker = new Map<string, number>();
-    let txCursor = 0;
-    let lastBenchmarkClose = 0;
-    const dailySnapshots: Array<{
-      isoDate: string;
-      holdingsValue: number;
-      flowValue: number;
-      benchmarkClose: number;
-    }> = [];
-
-    for (const isoDate of effectiveDates) {
-      let flowValue = 0;
-
-      while (txCursor < txEvents.length && txEvents[txCursor].isoDate <= isoDate) {
-        const tx = txEvents[txCursor];
-        const ticker = tx.ticker.toUpperCase();
-
-        // Ignore events for symbols without price history in this window.
-        if (!tickersWithHistory.has(ticker)) {
-          txCursor += 1;
-          continue;
-        }
-
-        const currentShares = liveSharesByTicker.get(ticker) ?? 0;
-
-        if (tx.side === "buy") {
-          liveSharesByTicker.set(ticker, currentShares + tx.shares);
-          flowValue += tx.shares * tx.price;
-        } else {
-          const sellShares = Math.min(tx.shares, currentShares);
-          if (sellShares > 0) {
-            const nextShares = currentShares - sellShares;
-            if (nextShares <= 1e-9) {
-              liveSharesByTicker.delete(ticker);
-            } else {
-              liveSharesByTicker.set(ticker, nextShares);
-            }
-            flowValue -= sellShares * tx.price;
-          }
-        }
-
-        txCursor += 1;
-      }
-
-      let holdingsValue = 0;
-
-      for (const ticker of tickers) {
-        const closeMap = closesByTicker.get(ticker);
-        if (!closeMap) continue;
-
-        const close = closeMap.get(isoDate);
-        if (typeof close === "number") {
-          lastCloseByTicker.set(ticker, close);
-        }
-
-        const effectiveClose = lastCloseByTicker.get(ticker);
-        if (typeof effectiveClose === "number") {
-          holdingsValue += (liveSharesByTicker.get(ticker) ?? 0) * effectiveClose;
-        }
-      }
-
-      const benchmarkClose = benchmarkCloseMap.get(isoDate);
-      if (typeof benchmarkClose === "number") {
-        lastBenchmarkClose = benchmarkClose;
-      }
-
-      dailySnapshots.push({
-        isoDate,
-        holdingsValue,
-        flowValue,
-        benchmarkClose: lastBenchmarkClose,
-      });
-    }
-
-    if (dailySnapshots.length < 2) return [];
-
-    let started = false;
-    let previousValue = 0;
-    let cumulative = 1;
-    const points: Array<{ isoDate: string; portfolioPct: number; benchmarkClose: number }> = [];
-
-    for (const snapshot of dailySnapshots) {
-      if (!started) {
-        if (snapshot.holdingsValue > 0) {
-          started = true;
-          previousValue = snapshot.holdingsValue;
-          points.push({
-            isoDate: snapshot.isoDate,
-            portfolioPct: 0,
-            benchmarkClose: snapshot.benchmarkClose,
-          });
-        }
-        continue;
-      }
-
-      if (previousValue > 1e-9) {
-        const rawDailyReturn =
-          (snapshot.holdingsValue - previousValue - snapshot.flowValue) /
-          previousValue;
-        const dailyReturn = Number.isFinite(rawDailyReturn) ? rawDailyReturn : 0;
-        cumulative *= 1 + dailyReturn;
-      }
-
-      previousValue = snapshot.holdingsValue;
-
-      points.push({
-        isoDate: snapshot.isoDate,
-        portfolioPct: (cumulative - 1) * 100,
-        benchmarkClose: snapshot.benchmarkClose,
-      });
-    }
-
-    if (points.length < 2) return [];
-
-    const initialBenchmarkValue = points.find((p) => p.benchmarkClose > 0)?.benchmarkClose ?? 0;
-
-    return points.map((point) => {
-      const parsed = new Date(`${point.isoDate}T00:00:00Z`);
-      const benchmarkPct = initialBenchmarkValue > 0
-        ? ((point.benchmarkClose / initialBenchmarkValue) - 1) * 100
-        : 0;
-
-      return {
-        isoDate: point.isoDate,
-        tooltipDate: parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-        portfolioPct: point.portfolioPct,
-        benchmarkPct,
-      };
-    });
-  }, [benchmarkTicker, historyByTicker, positions, range, tickers, transactionHistory]);
-
-  const periodReturns = useMemo(() => {
-    if (chartData.length === 0) {
-      return { portfolio: 0, benchmark: 0 };
-    }
-
-    const last = chartData[chartData.length - 1];
-    return {
-      portfolio: Number.isFinite(last.portfolioPct) ? last.portfolioPct : 0,
-      benchmark: Number.isFinite(last.benchmarkPct) ? last.benchmarkPct : 0,
-    };
-  }, [chartData]);
+  const unexplained = useMemo(
+    () => (mode === "return" && hasOperations ? unexplainedShares(positions, transactionHistory, opening) : []),
+    [hasOperations, mode, opening, positions, transactionHistory]
+  );
+  const warnings = isLoading || chartData.length === 0 ? [] : [
+    unexplained.length > 0
+      ? `Partial result: the operations recorded for ${list(unexplained)} do not match the shares you hold.`
+      : "",
+    missing.length > 0 ? `Left out, no price history: ${list(missing)}.` : "",
+    stale.length > 0 ? `No price on some days, so the last known one is used: ${list(stale)}.` : "",
+    noRate.length > 0 ? `Left out, no exchange rate: ${noRate.join(", ")}.` : "",
+  ].filter(Boolean);
 
   const yAxisConfig = useMemo(() => {
     const values = chartData.flatMap((row) =>
-      compareBenchmark ? [row.portfolioPct, row.benchmarkPct] : [row.portfolioPct]
+      compareBenchmark && row.benchmarkPct !== null ? [row.portfolioPct, row.benchmarkPct] : [row.portfolioPct]
     );
 
     if (values.length === 0) {
@@ -1018,6 +689,10 @@ function PortfolioEvolutionChart({
     const rounded = Number(value.toFixed(precision));
     return `${rounded}%`;
   }, []);
+  const formatChange = useCallback(
+    (value: number | null) => (value === null ? "—" : `${value >= 0 ? "+" : ""}${formatPct(value)}`),
+    [formatPct]
+  );
 
   const formatXAxis = useCallback((isoDate: string) => {
     const parsed = new Date(`${isoDate}T00:00:00Z`);
@@ -1034,8 +709,8 @@ function PortfolioEvolutionChart({
       if (!active || !payload || payload.length === 0) return null;
 
       const portfolio = Number(payload.find((p) => p.dataKey === "portfolioPct")?.value ?? 0);
-      const benchmark = Number(payload.find((p) => p.dataKey === "benchmarkPct")?.value ?? 0);
-      const tooltipDate = (payload[0] as { payload?: { tooltipDate?: string } })?.payload?.tooltipDate ?? String(label ?? "");
+      const point = (payload[0] as { payload?: EvolutionPoint }).payload;
+      const tooltipDate = formatDay(point?.isoDate ?? String(label ?? ""));
 
       return (
         <div className="min-w-[152px] rounded-md ring-1 ring-inset ring-wolf-border/60 bg-wolf-black/95 px-2.5 py-2 shadow-lg">
@@ -1045,32 +720,32 @@ function PortfolioEvolutionChart({
               <span className="inline-flex items-center gap-1.5 text-snow-peak/90">
                 <span className="h-2 w-2 rounded-full bg-sunset-orange" /> Portfolio
               </span>
-                <span className="font-mono text-sunset-orange">{portfolio >= 0 ? "+" : ""}{formatPct(portfolio)}</span>
+                <span className="font-mono text-sunset-orange">{formatChange(portfolio)}</span>
             </div>
             {compareBenchmark && (
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-snow-peak/90">
                     <span className="h-2 w-2 rounded-full bg-slate-400" /> S&P 500
                 </span>
-                  <span className="font-mono text-slate-300">{benchmark >= 0 ? "+" : ""}{formatPct(benchmark)}</span>
+                  <span className="font-mono text-slate-300">{formatChange(point?.benchmarkPct ?? null)}</span>
               </div>
             )}
           </div>
         </div>
       );
     },
-    [compareBenchmark, formatPct]
+    [compareBenchmark, formatChange]
   );
 
   return (
     <Card className="flex flex-col xl:flex-1">
       <CardHeader className="space-y-0 px-5 pb-1 pt-5">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-          <SectionTitle icon={TrendingUp} title="Portfolio Evolution" description="Time-weighted return, net of deposits and withdrawals" />
+          <SectionTitle icon={TrendingUp} title="Portfolio Evolution" description={EVOLUTION_MODES[mode].description} />
 
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedTabs
-              items={RANGE_ITEMS}
+              items={mode === "holdings" ? HOLDINGS_RANGE_ITEMS : RANGE_ITEMS}
               value={range}
               onChange={setRange}
               ariaLabel="Performance range"
@@ -1102,38 +777,61 @@ function PortfolioEvolutionChart({
             <span
               className={cn(
                 "font-mono text-[28px] font-semibold leading-none tabular-nums tracking-[-0.03em]",
-                periodReturns.portfolio >= 0 ? "text-sunset-orange" : "text-bearish"
+                portfolioReturn === null ? "text-mist" : portfolioReturn >= 0 ? "text-sunset-orange" : "text-bearish"
               )}
             >
-              {periodReturns.portfolio >= 0 ? "+" : ""}
-              {formatPct(periodReturns.portfolio)}
+              {formatChange(portfolioReturn)}
             </span>
-            <span className="text-xs text-mist">portfolio · {range === "ALL" ? "all time" : range}</span>
+            <span className="text-xs text-mist">{mode === "holdings" ? "today\u2019s holdings" : "portfolio"} · {rangeLabel}</span>
           </p>
+          {gain !== null ? (
+            <p className="flex items-baseline gap-2">
+              <span className={cn("font-mono text-base font-medium leading-none tabular-nums", glColor(gain))}>
+                {gain >= 0 ? "+" : ""}
+                {money(gain, { decimals: 0 })}
+              </span>
+              <span className="text-xs text-mist">gain</span>
+            </p>
+          ) : null}
           {compareBenchmark ? (
             <p className="flex items-baseline gap-2">
               <span
                 className={cn(
                   "font-mono text-base font-medium leading-none tabular-nums",
-                  periodReturns.benchmark >= 0 ? "text-slate-300" : "text-bearish"
+                  benchmarkReturn === null ? "text-mist" : benchmarkReturn >= 0 ? "text-slate-300" : "text-bearish"
                 )}
               >
-                {periodReturns.benchmark >= 0 ? "+" : ""}
-                {formatPct(periodReturns.benchmark)}
+                {formatChange(benchmarkReturn)}
               </span>
               <span className="text-xs text-mist">S&P 500</span>
-              <span
-                className={cn(
-                  "font-mono text-xs tabular-nums",
-                  periodReturns.portfolio - periodReturns.benchmark >= 0 ? "text-bullish" : "text-bearish"
-                )}
-              >
-                ({periodReturns.portfolio - periodReturns.benchmark >= 0 ? "+" : ""}
-                {(periodReturns.portfolio - periodReturns.benchmark).toFixed(2)} pts)
-              </span>
+              {portfolioReturn !== null && benchmarkReturn !== null ? (
+                <span
+                  className={cn(
+                    "font-mono text-xs tabular-nums",
+                    portfolioReturn - benchmarkReturn >= 0 ? "text-bullish" : "text-bearish"
+                  )}
+                >
+                  ({portfolioReturn - benchmarkReturn >= 0 ? "+" : ""}
+                  {(portfolioReturn - benchmarkReturn).toFixed(2)} pts)
+                </span>
+              ) : null}
             </p>
           ) : null}
+          <SegmentedTabs
+            items={EVOLUTION_MODE_ITEMS}
+            value={mode}
+            onChange={setMode}
+            ariaLabel="What the chart shows"
+            size="sm"
+            className="sm:ml-auto"
+          />
         </div>
+        {warnings.length > 0 ? (
+          <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-mist">
+            <Info className="mt-0.5 h-3 w-3 shrink-0 text-golden-hour" aria-hidden />
+            {warnings.join(" ")}
+          </p>
+        ) : null}
       </CardHeader>
       {/* On desktop the plot takes whatever height the column beside it leaves;
           elsewhere it follows the screen, between 240px and 420px. */}
@@ -1141,20 +839,40 @@ function PortfolioEvolutionChart({
         {isLoading ? (
           <PriceGhost />
         ) : chartData.length === 0 ? (
-          <div className="w-full flex-1 rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.03] flex items-center justify-center text-sm text-mist">
-            No historical data available for this range.
+          <div className="flex w-full flex-1 flex-col items-center justify-center gap-3 rounded-md bg-snow-peak/[0.03] px-6 text-center text-sm text-mist ring-1 ring-inset ring-wolf-border/30">
+            {positions.length === 0 && !hasOperations ? (
+              <p>Add a position to see how it evolves.</p>
+            ) : mode === "return" && !hasOperations ? (
+              <>
+                <p className="max-w-sm leading-relaxed">
+                  Your return needs the dates you bought on, and this portfolio has none recorded. You can still see how
+                  today&rsquo;s holdings would have done.
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setMode("holdings")}>
+                  Show current holdings
+                </Button>
+              </>
+            ) : (
+              <p className="max-w-sm leading-relaxed">
+                {isError
+                  ? "Prices could not be loaded. Please try again in a few minutes."
+                  : mode === "return"
+                  ? "Not enough days with prices since your first purchase to draw this range."
+                  : "There is not enough price history for these companies in this range."}
+              </p>
+            )}
           </div>
         ) : (
           <div className="relative min-h-0 flex-1">
           <ResponsiveContainer width="100%" height="100%" className="absolute inset-0">
-            {/* Keyed on the range alone. Changing the window replaces the whole
+            {/* Keyed on the mode, the range and the currency. Changing one replaces the whole
                 series, and letting Recharts tween one path into another with a
                 different point count makes the line writhe rather than redraw -
                 so the chart is rebuilt and sweeps in cleanly instead. The
                 benchmark toggle is deliberately not part of the key: adding a
                 second line should not make the first one redraw. */}
             <AreaChart
-              key={range}
+              key={`${mode}-${range}-${currency}`}
               data={chartData}
               margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
             >
@@ -1189,10 +907,6 @@ function PortfolioEvolutionChart({
               <Tooltip
                 cursor={{ stroke: c.tick, strokeWidth: 1, strokeDasharray: "4 4" }}
                 content={renderTooltip}
-                labelFormatter={(_, payload) => {
-                  const row = payload?.[0]?.payload as { tooltipDate?: string } | undefined;
-                  return row?.tooltipDate ?? "";
-                }}
               />
               <Area
                 type="linear"
@@ -1208,7 +922,7 @@ function PortfolioEvolutionChart({
                 animationDuration={chartAnimationDuration}
                 animationEasing="ease-out"
               />
-              {compareBenchmark && (
+              {compareBenchmark && benchmarkReturn !== null && (
                 <Area
                   type="linear"
                   dataKey="benchmarkPct"
@@ -1507,16 +1221,41 @@ type TxViewMode = "large" | "compact";
 
 function TransactionActivityFeed({
   transactions,
+  opening,
   positions,
   isLoading,
 }: {
   transactions: PortfolioTransaction[];
+  opening: OpeningPosition[];
   positions: EnrichedPosition[];
   isLoading: boolean;
 }) {
   const [viewMode, setViewMode] = useState<TxViewMode>("large");
 
-  const sortedTransactions = useMemo(
+  const [showSmall, setShowSmall] = useState(false);
+
+  const positionMap = useMemo(
+    () => new Map(positions.map((position) => [position.ticker.toUpperCase(), position])),
+    [positions]
+  );
+
+  // Operations entered by hand have no currency of their own: the company's.
+  const currencyOf = useCallback(
+    (tx: PortfolioTransaction) => tx.price_currency ?? positionMap.get(tx.ticker.toUpperCase())?.quote?.currency ?? "USD",
+    [positionMap]
+  );
+  const ratesQuery = useCloses(
+    transactions.length > 0
+      ? fxSymbols([...transactions.flatMap((tx) => [currencyOf(tx), tx.total_currency, tx.realized_currency])], "EUR")
+      : [],
+    shortlyBefore(transactions.reduce((first, tx) => (tx.executed_at < first ? tx.executed_at : first), new Date().toISOString()).slice(0, 10))
+  );
+  const toEuros = useMemo<Convert>(() => converter("EUR", ratesQuery.data ?? {}), [ratesQuery.data]);
+  const small = useMemo(() => smallTradeTickers(transactions, positions, toEuros), [positions, toEuros, transactions]);
+  const isSmall = (tx: PortfolioTransaction) => small.has(tx.ticker.toUpperCase());
+  const smallCount = transactions.filter(isSmall).length;
+
+  const allSorted = useMemo(
     () =>
       [...transactions].sort(
         (a, b) =>
@@ -1524,11 +1263,7 @@ function TransactionActivityFeed({
       ),
     [transactions]
   );
-
-  const positionMap = useMemo(
-    () => new Map(positions.map((position) => [position.ticker.toUpperCase(), position])),
-    [positions]
-  );
+  const sortedTransactions = showSmall ? allSorted : allSorted.filter((tx) => !isSmall(tx));
 
   const txWeightById = useMemo(() => {
     const asc = [...transactions].sort(
@@ -1538,6 +1273,17 @@ function TransactionActivityFeed({
     const qtyByTicker = new Map<string, number>();
     const priceByTicker = new Map<string, number>();
     const result = new Map<string, { before: number; after: number }>();
+    const priceOf = (tx: PortfolioTransaction) => toEuros(tx.price, currencyOf(tx), tx.executed_at.slice(0, 10)) ?? 0;
+
+    // What was held before the first operation counts from the start, at the
+    // nearest price known for it.
+    for (const o of opening) {
+      const ticker = o.ticker.toUpperCase();
+      const first = asc.find((tx) => tx.ticker.toUpperCase() === ticker && tx.price > 0);
+      const quote = positionMap.get(ticker)?.quote;
+      qtyByTicker.set(ticker, o.shares);
+      priceByTicker.set(ticker, first ? priceOf(first) : (toEuros(quote?.price ?? 0, quote?.currency || "USD", o.date) ?? 0));
+    }
 
     const getTotalValue = () => {
       let total = 0;
@@ -1551,7 +1297,8 @@ function TransactionActivityFeed({
     for (const tx of asc) {
       const ticker = tx.ticker.toUpperCase();
       const prevQty = qtyByTicker.get(ticker) ?? 0;
-      const prevPrice = priceByTicker.get(ticker) ?? tx.price;
+      const price = priceOf(tx);
+      const prevPrice = priceByTicker.get(ticker) ?? price;
 
       const beforeTotal = getTotalValue();
       const beforeValue = Math.max(0, prevQty) * Math.max(0, prevPrice);
@@ -1559,10 +1306,10 @@ function TransactionActivityFeed({
 
       const nextQty = tx.side === "buy" ? prevQty + tx.shares : Math.max(0, prevQty - tx.shares);
       qtyByTicker.set(ticker, nextQty);
-      priceByTicker.set(ticker, tx.price);
+      priceByTicker.set(ticker, price);
 
       const afterTotal = getTotalValue();
-      const afterValue = Math.max(0, nextQty) * Math.max(0, tx.price);
+      const afterValue = Math.max(0, nextQty) * Math.max(0, price);
       const afterWeight = afterTotal > 0 ? afterValue / afterTotal : 0;
 
       result.set(tx.id, {
@@ -1572,7 +1319,7 @@ function TransactionActivityFeed({
     }
 
     return result;
-  }, [transactions]);
+  }, [currencyOf, opening, positionMap, toEuros, transactions]);
 
   const formatDate = (iso: string): string => {
     const parsed = new Date(iso);
@@ -1584,7 +1331,7 @@ function TransactionActivityFeed({
     });
   };
 
-  if (isLoading) {
+  if (isLoading || ratesQuery.isLoading) {
     return (
       <div className="space-y-3">
         {Array.from({ length: 3 }).map((_, idx) => (
@@ -1598,8 +1345,19 @@ function TransactionActivityFeed({
     <div className="space-y-3">
 
       {/* ── View toggle ── */}
-      {sortedTransactions.length > 0 && (
-        <div className="flex justify-end">
+      {transactions.length > 0 && (
+        <div className="flex items-center justify-end gap-3">
+          {smallCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => setShowSmall((shown) => !shown)}
+              aria-pressed={showSmall}
+              title="Companies already sold that never saw an operation of 50 €. Your return counts them either way."
+              className="mr-auto cursor-pointer text-[11px] text-mist underline-offset-2 transition-colors hover:text-snow-peak hover:underline"
+            >
+              {showSmall ? "Hide" : "Show"} small trades ({smallCount})
+            </button>
+          ) : null}
           <div className="flex rounded-md ring-1 ring-inset ring-wolf-border/40 bg-snow-peak/[0.04] p-0.5 gap-0.5">
             <button
               type="button"
@@ -1637,7 +1395,7 @@ function TransactionActivityFeed({
       <div className={cn("space-y-2", viewMode === "compact" && "space-y-1")}>
         {sortedTransactions.length === 0 ? (
           <div className="rounded-lg ring-1 ring-inset ring-wolf-border/40 bg-snow-peak/[0.03] p-6 text-center text-sm text-mist">
-            No transactions recorded yet.
+            {transactions.length === 0 ? "No transactions recorded yet." : "Only small trades so far."}
           </div>
         ) : (
           sortedTransactions.map((tx) => {
@@ -1650,8 +1408,12 @@ function TransactionActivityFeed({
             const beforeWeight = txWeights?.before ?? 0;
             const afterWeight = txWeights?.after ?? currentWeight;
 
-            const realizedDenominator = tx.shares * tx.price - tx.realized_gain_loss;
-            const sellGainPct = realizedDenominator > 0 ? tx.realized_gain_loss / realizedDenominator : 0;
+            const day = tx.executed_at.slice(0, 10);
+            const received = toEuros(tx.total ?? tx.shares * tx.price, (tx.total !== undefined && tx.total_currency) || currencyOf(tx), day) ?? 0;
+            const made = toEuros(tx.realized_gain_loss, tx.realized_currency ?? currencyOf(tx), day) ?? 0;
+            const sellGainPct = received - made > 0 ? made / (received - made) : 0;
+            // Without a listing the ticker is the ISIN.
+            const label = tx.isin && tx.ticker === tx.isin ? (tx.name ?? tx.ticker) : tx.ticker;
 
             const operationPnL = tx.realized_gain_loss;
             const operationPct = sellGainPct;
@@ -1671,8 +1433,8 @@ function TransactionActivityFeed({
                         <span className="mx-2 inline-flex align-middle">
                           <TickerLogo ticker={tx.ticker} className="h-5 w-5" imageClassName="rounded-full" fallbackClassName="rounded-full text-[8px]" />
                         </span>
-                        <span className="text-snow-peak">{tx.ticker}</span>
-                        <span className="text-snow-peak/90"> @ {formatCurrency(tx.price)}</span>
+                        <span className="text-snow-peak">{label}</span>
+                        <span className="text-snow-peak/90"> @ {formatQuote(tx.price, currencyOf(tx))}</span>
                       </div>
                       {tx.side === "sell" ? (
                         <p className={cn("mt-1 text-xl font-bold", pnlColor)}>
@@ -1724,12 +1486,12 @@ function TransactionActivityFeed({
                 {/* Logo + ticker */}
                 <div className="flex items-center gap-1.5 min-w-[70px]">
                   <TickerLogo ticker={tx.ticker} className="h-4 w-4 shrink-0" imageClassName="rounded-full" fallbackClassName="rounded-full text-[7px]" />
-                  <span className="text-xs font-mono font-semibold text-snow-peak">{tx.ticker}</span>
+                  <span className="text-xs font-mono font-semibold text-snow-peak">{label}</span>
                 </div>
 
                 {/* Shares × price */}
                 <span className="text-xs font-mono text-mist whitespace-nowrap">
-                  {tx.shares} × {formatCurrency(tx.price)}
+                  {tx.shares.toLocaleString("en-US", { maximumFractionDigits: 6 })} × {formatQuote(tx.price, currencyOf(tx))}
                 </span>
 
                 {/* Sell gain/loss badge */}
@@ -1786,32 +1548,41 @@ function SummaryKPIs({
   showCash: boolean;
   onCashChange: (patch: { cash?: number; show_cash?: boolean }) => void;
 }) {
+  const money = useMoney();
   const total = summary.total_market_value + (showCash ? cash : 0);
   const kpis = [
     {
       label: "Market Value",
-      value: formatCurrency(summary.total_market_value, { compact: true }),
-      sub: showCash && cash > 0 ? `${formatCurrency(total, { compact: true })} with cash` : undefined,
+      value: money(summary.total_market_value, { compact: true }),
+      sub: showCash && cash > 0 ? `${money(total, { compact: true })} with cash` : undefined,
       icon: DollarSign,
       color: "text-sunset-orange",
     },
     {
-      label: "Total Return",
-      value: `${summary.total_return_gain_loss >= 0 ? "+" : ""}${formatCurrency(summary.total_return_gain_loss, { compact: true })}`,
-      sub: formatPercent(summary.total_gain_loss_percent),
-      icon: summary.total_return_gain_loss >= 0 ? TrendingUp : TrendingDown,
-      color: summary.total_return_gain_loss >= 0 ? "text-bullish" : "text-bearish",
+      // The percentage is on the cost of what is held now, so it only goes
+      // with the gain still on paper. The realised one had another cost.
+      label: "Unrealized",
+      value: `${summary.unrealized_gain_loss >= 0 ? "+" : ""}${money(summary.unrealized_gain_loss, { compact: true })}`,
+      sub: formatPercent(summary.unrealized_gain_loss_percent),
+      icon: summary.unrealized_gain_loss >= 0 ? TrendingUp : TrendingDown,
+      color: glColor(summary.unrealized_gain_loss),
+    },
+    {
+      label: "Realized",
+      value: `${summary.realized_gain_loss >= 0 ? "+" : ""}${money(summary.realized_gain_loss, { compact: true })}`,
+      icon: HandCoins,
+      color: glColor(summary.realized_gain_loss),
     },
     {
       label: "Today",
-      value: `${summary.total_day_gain_loss >= 0 ? "+" : ""}${formatCurrency(summary.total_day_gain_loss, { compact: true })}`,
+      value: `${summary.total_day_gain_loss >= 0 ? "+" : ""}${money(summary.total_day_gain_loss, { compact: true })}`,
       sub: formatPercent(summary.total_day_gain_loss_percent),
       icon: Activity,
       color: summary.total_day_gain_loss >= 0 ? "text-bullish" : "text-bearish",
     },
     {
       label: "Cost Basis",
-      value: formatCurrency(summary.total_cost_basis, { compact: true }),
+      value: money(summary.total_cost_basis, { compact: true }),
       icon: Target,
       color: "text-golden-hour",
     },
@@ -1827,11 +1598,11 @@ function SummaryKPIs({
       <div
         className={cn(
           "grid min-w-0 flex-1 grid-cols-2 divide-wolf-border/30 sm:divide-x",
-          showCash ? "sm:grid-cols-5" : "sm:grid-cols-4"
+          showCash ? "sm:grid-cols-3" : "sm:grid-cols-5"
         )}
       >
         {kpis.map((kpi) => (
-          <div key={kpi.label} className="min-w-0 px-4 py-3">
+          <div key={kpi.label} className="min-w-0 px-4 py-3 xl:px-3 2xl:px-4">
             {isLoading ? (
               <KpiSkeleton />
             ) : (
@@ -1900,11 +1671,12 @@ function CashCell({
   isLoading: boolean;
   onChange: (value: number) => void;
 }) {
+  const money = useMoney();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
 
   const commit = () => {
-    const value = Number(draft.replace(/[,$\s]/g, ""));
+    const value = Number(draft.replace(/[,$€\s]/g, ""));
     if (draft.trim() !== "" && Number.isFinite(value) && value >= 0) onChange(value);
     setEditing(false);
   };
@@ -1927,7 +1699,7 @@ function CashCell({
         <input
           autoFocus
           inputMode="decimal"
-          aria-label="Cash amount in USD"
+          aria-label="Cash amount"
           placeholder="0"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -1942,14 +1714,14 @@ function CashCell({
         <button
           type="button"
           onClick={() => {
-            setDraft(cash > 0 ? String(cash) : "");
+            setDraft(cash > 0 ? String(Number(cash.toFixed(2))) : "");
             setEditing(true);
           }}
           className="group mt-1.5 flex max-w-full items-center gap-1.5 text-left"
           aria-label="Edit cash"
         >
           <span className="truncate font-mono text-lg font-semibold tabular-nums tracking-[-0.02em] text-glacier">
-            {formatCurrency(cash, { compact: true })}
+            {money(cash, { compact: true })}
           </span>
           <Pencil className="h-3 w-3 shrink-0 text-mist opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
         </button>
@@ -1957,329 +1729,6 @@ function CashCell({
       <p className="truncate font-mono text-[11px] tabular-nums text-glacier/80">
         {cash > 0 ? `${(share * 100).toFixed(1)}% of total` : "Click to add"}
       </p>
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════
-// SECTOR & ALLOCATION BREAKDOWN
-// ═══════════════════════════════════════════════════════
-
-// ─────────────────────────────────────────────────────────
-// Sector palette — engineered for max contrast in dark mode.
-// Each colour sits ~30° apart in the HSL wheel so adjacent donut
-// slices are always visually distinct.
-//
-// Includes ALL alias variants that Yahoo Finance / Alpha Vantage /
-// Supabase profiles may return (e.g. "Information Technology" vs
-// "Technology", "Financials" vs "Financial Services", etc.) so that
-// no sector ever falls through to the neutral grey.
-// ─────────────────────────────────────────────────────────
-const SECTOR_COLORS: Record<string, { dotClass: string; hex: string }> = {
-  // ── Energy (0° red) ──────────────────────────────────────
-  Energy:                      { dotClass: "bg-red-500",     hex: "#EF4444" },
-
-  // ── Consumer Cyclical / Discretionary (38° amber) ────────
-  "Consumer Cyclical":         { dotClass: "bg-amber-500",   hex: "#F59E0B" },
-  "Consumer Discretionary":    { dotClass: "bg-amber-500",   hex: "#F59E0B" },
-
-  // ── Utilities (48° yellow) ───────────────────────────────
-  Utilities:                   { dotClass: "bg-yellow-400",  hex: "#FACC15" },
-
-  // ── Basic Materials (83° lime) ───────────────────────────
-  "Basic Materials":           { dotClass: "bg-lime-500",    hex: "#84CC16" },
-  Materials:                   { dotClass: "bg-lime-500",    hex: "#84CC16" },
-
-  // ── Consumer Defensive / Staples (142° green) ────────────
-  "Consumer Defensive":        { dotClass: "bg-green-500",   hex: "#22C55E" },
-  "Consumer Staples":          { dotClass: "bg-green-500",   hex: "#22C55E" },
-
-  // ── Real Estate (173° teal) ──────────────────────────────
-  "Real Estate":               { dotClass: "bg-teal-500",    hex: "#14B8A6" },
-
-  // ── Financial Services / Financials (189° cyan) ──────────
-  "Financial Services":        { dotClass: "bg-cyan-500",    hex: "#06B6D4" },
-  Financials:                  { dotClass: "bg-cyan-500",    hex: "#06B6D4" },
-  Finance:                     { dotClass: "bg-cyan-500",    hex: "#06B6D4" },
-
-  // ── Technology / Information Technology (217° blue) ──────
-  Technology:                  { dotClass: "bg-blue-500",    hex: "#3B82F6" },
-  "Information Technology":    { dotClass: "bg-blue-500",    hex: "#3B82F6" },
-
-  // ── Industrials (239° indigo) ────────────────────────────
-  Industrials:                 { dotClass: "bg-indigo-500",  hex: "#6366F1" },
-  Industrial:                  { dotClass: "bg-indigo-500",  hex: "#6366F1" },
-
-  // ── Communication Services (271° purple) ─────────────────
-  "Communication Services":    { dotClass: "bg-purple-500",  hex: "#A855F7" },
-  "Telecommunications":        { dotClass: "bg-purple-500",  hex: "#A855F7" },
-  "Telecom":                   { dotClass: "bg-purple-500",  hex: "#A855F7" },
-
-  // ── Healthcare / Health Care (330° pink) ─────────────────
-  Healthcare:                  { dotClass: "bg-pink-500",    hex: "#EC4899" },
-  "Health Care":               { dotClass: "bg-pink-500",    hex: "#EC4899" },
-  "Health Sciences":           { dotClass: "bg-pink-500",    hex: "#EC4899" },
-
-  // ── Neutral fallback ─────────────────────────────────────
-  Unknown:                     { dotClass: "bg-slate-500",   hex: "#64748B" },
-  Other:                       { dotClass: "bg-slate-500",   hex: "#64748B" },
-};
-
-function getSectorColorClass(sector: string) {
-  return SECTOR_COLORS[sector]?.dotClass ?? "bg-wolf-border";
-}
-
-function getSectorColorHex(sector: string) {
-  return SECTOR_COLORS[sector]?.hex ?? "#334155";
-}
-
-/** The allocation card while it loads: a donut ring beside its legend. */
-function SectorAllocationSkeleton() {
-  return (
-    <div className="mt-2 grid grid-cols-1 items-center gap-4 sm:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[160px_minmax(0,1fr)] 2xl:grid-cols-[208px_minmax(0,1fr)]">
-      <div className="relative mx-auto h-52 w-52 xl:h-40 xl:w-40 2xl:h-52 2xl:w-52">
-        <Skeleton shape="circle" className="h-full w-full" />
-        <div className="absolute inset-[17%] rounded-full bg-wolf-surface" />
-      </div>
-      <div className="space-y-1.5">
-        {["w-32", "w-40", "w-24", "w-36", "w-28"].map((w) => (
-          <div key={w} className="flex items-center justify-between rounded-md px-2 py-2 ring-1 ring-inset ring-wolf-border/25">
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-2.5 w-2.5 rounded-sm" />
-              <Skeleton shape="line" className={cn("h-3", w)} />
-            </div>
-            <div className="space-y-1">
-              <Skeleton shape="line" className="ml-auto h-3 w-10" />
-              <Skeleton shape="line" className="ml-auto h-2 w-8" />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** A top-holding row while it loads: logo, ticker and name, weight. */
-function HoldingRowSkeleton({ className }: { className?: string }) {
-  return (
-    <div className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 ring-1 ring-inset ring-wolf-border/25", className)}>
-      <Skeleton className="h-7 w-7 shrink-0 rounded-md" />
-      <div className="flex-1 space-y-1.5">
-        <Skeleton shape="line" className="h-3 w-12" />
-        <Skeleton shape="line" className="h-2 w-24" />
-      </div>
-      <Skeleton shape="line" className="h-3 w-9" />
-    </div>
-  );
-}
-
-function AllocationBreakdown({
-  positions,
-  summary,
-  isLoading,
-}: {
-  positions: EnrichedPosition[];
-  summary: PortfolioSummary;
-  isLoading: boolean;
-}) {
-  const [perfMode, setPerfMode] = useState<"today" | "all">("today");
-
-  const sectors = useMemo(() => {
-    return Object.entries(summary.sector_allocation)
-      .sort(([, a], [, b]) => b - a)
-      .map(([sector, weight]) => ({ sector, weight }));
-  }, [summary.sector_allocation]);
-
-  const sectorPerformance = useMemo(() => {
-    const map = new Map<string, { market: number; cost: number; day: number; gain: number }>();
-    for (const pos of positions) {
-      const sector = pos.profile?.sector || "Unknown";
-      const current = map.get(sector) ?? { market: 0, cost: 0, day: 0, gain: 0 };
-      current.market += pos.market_value;
-      current.cost += pos.cost_basis;
-      current.day += pos.day_gain_loss;
-      current.gain += pos.gain_loss;
-      map.set(sector, current);
-    }
-
-    return Object.fromEntries(
-      Array.from(map.entries()).map(([sector, agg]) => {
-        const previous = agg.market - agg.day;
-        const todayPct = previous > 0 ? agg.day / previous : 0;
-        const allPct = agg.cost > 0 ? agg.gain / agg.cost : 0;
-        return [sector, { todayPct, allPct }];
-      })
-    );
-  }, [positions]);
-
-  const donutData = useMemo(() => {
-    return sectors.map((entry) => ({
-      ...entry,
-      fill: getSectorColorHex(entry.sector),
-    }));
-  }, [sectors]);
-
-  const centerPerf = perfMode === "today" ? summary.total_day_gain_loss_percent : summary.total_gain_loss_percent;
-
-  const topHoldings = useMemo(() => {
-    return [...positions]
-      .sort((a, b) => b.weight - a.weight)
-      .slice(0, 10);
-  }, [positions]);
-
-  const holdingsGrid = cn(
-    "grid gap-2 xl:flex-1 xl:auto-rows-[minmax(2.75rem,1fr)]",
-    (isLoading || topHoldings.length > 4) && "xl:grid-cols-2"
-  );
-
-  // Ten where there is room; six on a short laptop screen, so the first view
-  // still fits; five on phones.
-  const rowVisibility = (i: number) =>
-    i >= 6
-      ? "hidden lg:flex xl:hidden xl:[@media(min-height:851px)]:flex"
-      : i >= 5
-        ? "hidden lg:flex"
-        : undefined;
-
-  // Side by side on tablets; stacked in the page's 40% column on desktop.
-  return (
-    // On desktop the column stretches to the height of the one beside it, and
-    // Top Holdings takes the room, in two columns.
-    <div className="grid grid-cols-1 lg:grid-cols-2 xl:h-full xl:grid-cols-1 xl:grid-rows-[auto_1fr] gap-4">
-      {/* Sector Allocation */}
-      <Card>
-        <CardHeader className="px-5 pb-2 pt-5">
-          <SectionTitle icon={PieChart} title="Sector Allocation" description="Where the money sits, and how each sector is doing" />
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {isLoading ? (
-            <SectorAllocationSkeleton />
-          ) : sectors.length === 0 ? (
-            <p className="text-xs text-mist/70">No positions</p>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-[220px_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[160px_minmax(0,1fr)] 2xl:grid-cols-[208px_minmax(0,1fr)] gap-4 items-center mt-2">
-                <div className="relative mx-auto h-52 w-52 xl:h-40 xl:w-40 2xl:h-52 2xl:w-52">
-                  <div className="h-full w-full rounded-full bg-snow-peak/[0.025]">
-                    <ResponsiveContainer width="100%" height="100%">
-                    <RechartsPieChart>
-                      <Pie
-                        data={donutData}
-                        dataKey="weight"
-                        nameKey="sector"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius="63%"
-                        outerRadius="94%"
-                        startAngle={90}
-                        endAngle={-270}
-                        paddingAngle={2}
-                        stroke="rgba(11, 20, 22, 0.76)"
-                        strokeWidth={2}
-                        isAnimationActive={true}
-                      >
-                        {donutData.map((slice, index) => (
-                          <Cell key={`sector-cell-${index}`} fill={slice.fill} />
-                        ))}
-                      </Pie>
-                    </RechartsPieChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-                    <p
-                      className={cn(
-                        "text-[24px] leading-none font-mono font-bold xl:text-lg 2xl:text-[24px]",
-                        centerPerf >= 0 ? "text-bullish" : "text-bearish"
-                      )}
-                    >
-                      {centerPerf >= 0 ? "+" : ""}
-                      {formatPercent(centerPerf, 2)}
-                    </p>
-                    <div className="relative">
-                      <select
-                        value={perfMode}
-                        onChange={(e) => setPerfMode(e.target.value as "today" | "all")}
-                        className="appearance-none rounded-md ring-1 ring-inset ring-wolf-border/50 bg-wolf-black/80 px-2.5 py-1 pr-7 text-sm text-snow-peak xl:px-2 xl:py-0.5 xl:pr-5 xl:text-xs 2xl:px-2.5 2xl:py-1 2xl:pr-7 2xl:text-sm"
-                      >
-                        <option value="today">Today</option>
-                        <option value="all">All Time</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-mist xl:right-1 xl:h-3 xl:w-3 2xl:right-2 2xl:h-3.5 2xl:w-3.5" />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  {sectors.map(({ sector, weight }) => {
-                    const perf = sectorPerformance[sector];
-                    const pct = perfMode === "today" ? perf?.todayPct ?? 0 : perf?.allPct ?? 0;
-                    return (
-                      <div key={sector} className="flex items-center justify-between gap-2 rounded-md ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.025] px-2 py-1.5">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className={cn("h-2.5 w-2.5 shrink-0 rounded-sm", getSectorColorClass(sector))} />
-                          <p className="truncate text-xs text-snow-peak" title={sector}>{sector}</p>
-                        </div>
-                        {/* One line where there is room for it, two where not. */}
-                        <div className="shrink-0 text-right min-[1400px]:flex min-[1400px]:flex-row-reverse min-[1400px]:items-baseline min-[1400px]:gap-2">
-                          <p className="font-mono text-xs tabular-nums text-sunset-orange min-[1400px]:w-11">{(weight * 100).toFixed(1)}%</p>
-                          <p className={cn("font-mono text-[10px] tabular-nums", pct >= 0 ? "text-bullish" : "text-bearish")}>
-                            {pct >= 0 ? "+" : ""}
-                            {formatPercent(pct, 2)}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Top Holdings */}
-      <Card className="flex flex-col">
-        <CardHeader className="px-5 pb-2 pt-5">
-          <SectionTitle icon={BarChart3} title="Top Holdings" description="Your largest positions by weight" />
-        </CardHeader>
-        <CardContent className="mt-2 flex flex-1 flex-col">
-          {isLoading ? (
-            <div className={holdingsGrid}>
-              {Array.from({ length: 10 }).map((_, i) => (
-                <HoldingRowSkeleton key={i} className={rowVisibility(i)} />
-              ))}
-            </div>
-          ) : topHoldings.length === 0 ? (
-            <p className="text-xs text-mist/70">No positions</p>
-          ) : (
-            <div className={holdingsGrid}>
-              {topHoldings.map((pos, i) => (
-                <div
-                  key={pos.ticker}
-                  className={cn(
-                    "flex max-h-[4.5rem] min-w-0 items-center gap-2.5 rounded-lg ring-1 ring-inset ring-wolf-border/30 bg-snow-peak/[0.02] px-2.5 py-1.5",
-                    rowVisibility(i)
-                  )}
-                >
-                  <TickerLogo
-                    ticker={pos.ticker}
-                    src={pos.profile?.logo_url}
-                    className="w-7 h-7"
-                    imageClassName="rounded-md"
-                    fallbackClassName="rounded-md text-[8px]"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold leading-tight text-snow-peak">{pos.ticker}</p>
-                    <p className="truncate text-[10px] leading-tight text-mist" title={pos.profile?.name}>{pos.profile?.name}</p>
-                  </div>
-                  <p className="shrink-0 font-mono text-xs tabular-nums text-snow-peak/90">{(pos.weight * 100).toFixed(1)}%</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }
@@ -2428,11 +1877,12 @@ function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
 
 /** Weighted dividend yield, and what it pays in a year and a month. */
 function IncomeTile({ yieldPct, annual }: { yieldPct: number; annual: number }) {
+  const money = useMoney();
   return (
     <MetricTile icon={DollarSign} title="Income">
       <div className="flex items-baseline gap-2">
         <p className="font-mono text-xl font-semibold tabular-nums text-bullish">
-          {annual > 0 ? formatCurrency(annual, { compact: annual >= 10_000 }) : "—"}
+          {annual > 0 ? money(annual, { compact: annual >= 10_000 }) : "—"}
         </p>
         <p className="text-[11px] text-mist">a year in dividends</p>
       </div>
@@ -2446,7 +1896,7 @@ function IncomeTile({ yieldPct, annual }: { yieldPct: number; annual: number }) 
         <div className="rounded-lg bg-snow-peak/[0.03] px-3 py-2">
           <p className="text-[10px] text-mist">A month, on average</p>
           <p className="font-mono text-sm font-semibold tabular-nums text-snow-peak">
-            {annual > 0 ? formatCurrency(annual / 12) : "—"}
+            {annual > 0 ? money(annual / 12) : "—"}
           </p>
         </div>
       </div>
@@ -2517,6 +1967,7 @@ function ShareBar({ label, value, barClass, marks = [] }: { label: string; value
 
 /** Realised and unrealised P&L as two bars on one scale, and their total. */
 function GainsTile({ realized, unrealized }: { realized: number; unrealized: number }) {
+  const money = useMoney();
   const total = realized + unrealized;
   const max = Math.max(Math.abs(realized), Math.abs(unrealized), 1);
   const rows = [
@@ -2528,7 +1979,7 @@ function GainsTile({ realized, unrealized }: { realized: number; unrealized: num
       <div className="flex items-baseline gap-2">
         <p className={cn("font-mono text-xl font-semibold tabular-nums", glColor(total))}>
           {total >= 0 ? "+" : ""}
-          {formatCurrency(total, { compact: Math.abs(total) >= 10_000 })}
+          {money(total, { compact: Math.abs(total) >= 10_000 })}
         </p>
         <p className="text-[11px] text-mist">in total</p>
       </div>
@@ -2541,7 +1992,7 @@ function GainsTile({ realized, unrealized }: { realized: number; unrealized: num
               </span>
               <span className={cn("font-mono tabular-nums", glColor(r.value))}>
                 {r.value >= 0 ? "+" : ""}
-                {formatCurrency(r.value, { compact: Math.abs(r.value) >= 10_000 })}
+                {money(r.value, { compact: Math.abs(r.value) >= 10_000 })}
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-snow-peak/[0.06]">
@@ -2579,6 +2030,8 @@ function PositionTable({
   sortDir: SortDir;
   onSort: (key: SortKey) => void;
 }) {
+  const displayCurrency = useContext(MoneyCurrency);
+  const money = useMoney();
   const columns: { key: SortKey; label: string; headerClass?: string }[] = [
     { key: "ticker", label: "Ticker", headerClass: "text-left" },
     { key: "shares", label: "Shares", headerClass: "text-right" },
@@ -2593,18 +2046,7 @@ function PositionTable({
 
   const grouped = useMemo(() => {
     if (!groupBySector) return null;
-    const map = new Map<string, EnrichedPosition[]>();
-    positions.forEach((pos) => {
-      const key = pos.profile?.sector || "Unknown";
-      const current = map.get(key) ?? [];
-      current.push(pos);
-      map.set(key, current);
-    });
-    return Array.from(map.entries()).sort((a, b) => {
-      const totalA = a[1].reduce((sum, p) => sum + p.market_value, 0);
-      const totalB = b[1].reduce((sum, p) => sum + p.market_value, 0);
-      return totalB - totalA;
-    });
+    return sectorGroups(positions).map((g) => [g.sector, g.positions] as const);
   }, [groupBySector, positions]);
 
   const renderRow = (pos: EnrichedPosition, rowIndex: number) => (
@@ -2636,14 +2078,14 @@ function PositionTable({
         </Link>
       </td>
       <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{pos.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</td>
-      <td className="py-2.5 px-2 text-right font-mono text-mist">{formatCurrency(pos.avg_cost)}</td>
-      <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{formatCurrency(pos.quote?.price ?? 0)}</td>
-      <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{formatCurrency(pos.market_value, { compact: pos.market_value >= 1_000_000 })}</td>
+      <td className="py-2.5 px-2 text-right font-mono text-mist">{formatAvgCost(pos, pos.quote?.currency, displayCurrency)}</td>
+      <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{formatQuote(pos.quote?.price ?? 0, pos.quote?.currency)}</td>
+      <td className="py-2.5 px-2 text-right font-mono text-snow-peak">{money(pos.market_value, { compact: pos.market_value >= 1_000_000 })}</td>
       <td className="py-2.5 px-2 text-right">
         <Badge variant="secondary" className="text-[10px] font-mono">{(pos.weight * 100).toFixed(1)}%</Badge>
       </td>
       <td className={cn("py-2.5 px-2 text-right font-mono", glColor(pos.gain_loss))}>
-        {pos.gain_loss >= 0 ? "+" : ""}{formatCurrency(pos.gain_loss, { compact: Math.abs(pos.gain_loss) >= 1_000_000 })}
+        {pos.gain_loss >= 0 ? "+" : ""}{money(pos.gain_loss, { compact: Math.abs(pos.gain_loss) >= 1_000_000 })}
       </td>
       <td className="py-2.5 px-2 text-right">
         <span className={cn("text-[11px] font-mono px-1.5 py-0.5 rounded", glBg(pos.gain_loss_percent))}>
@@ -2759,6 +2201,8 @@ function PositionCards({
   onEdit: (position: EnrichedPosition) => void;
   onRemove: (ticker: string) => void;
 }) {
+  const displayCurrency = useContext(MoneyCurrency);
+  const money = useMoney();
   if (isLoading) {
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2834,7 +2278,7 @@ function PositionCards({
               <div>
                 <p className="text-[10px] text-mist uppercase tracking-wide">Market Value</p>
                 <p className="text-base font-bold font-mono text-snow-peak">
-                  {formatCurrency(pos.market_value, { compact: pos.market_value >= 1_000_000 })}
+                  {money(pos.market_value, { compact: pos.market_value >= 1_000_000 })}
                 </p>
               </div>
               <div className="text-right">
@@ -2851,7 +2295,7 @@ function PositionCards({
               </div>
               <div>
                 <p className="text-[10px] text-mist">Avg Cost</p>
-                <p className="text-xs font-mono text-snow-peak">{formatCurrency(pos.avg_cost)}</p>
+                <p className="text-xs font-mono text-snow-peak">{formatAvgCost(pos, pos.quote?.currency, displayCurrency)}</p>
               </div>
               <div>
                 <p className="text-[10px] text-mist">Weight</p>
@@ -2862,7 +2306,7 @@ function PositionCards({
             <div className="mt-2 pt-2 border-t border-wolf-border/20 flex items-center justify-between">
               <p className="text-[10px] text-mist">Day P&L</p>
               <p className={cn("text-xs font-mono", glColor(pos.day_gain_loss))}>
-                {pos.day_gain_loss >= 0 ? "+" : ""}{formatCurrency(pos.day_gain_loss)} ({pos.day_gain_loss_percent >= 0 ? "+" : ""}{(pos.day_gain_loss_percent * 100).toFixed(2)}%)
+                {pos.day_gain_loss >= 0 ? "+" : ""}{money(pos.day_gain_loss)} ({pos.day_gain_loss_percent >= 0 ? "+" : ""}{(pos.day_gain_loss_percent * 100).toFixed(2)}%)
               </p>
             </div>
           </CardContent>
@@ -3085,7 +2529,7 @@ function PortfolioSelector({
           "hover:border-sunset-orange/40 transition-colors"
         )}
       >
-        <BriefcaseBusiness className="w-4 h-4 text-sunset-orange" />
+        <PortfolioIcon className="w-4 h-4 text-sunset-orange" />
         <span className="max-w-[160px] truncate">{active?.name ?? "My Portfolio"}</span>
         <Badge variant="secondary" className="text-[10px] font-mono">{active?.positions.length ?? 0}</Badge>
         <ChevronDown className={cn("w-3.5 h-3.5 text-mist transition-transform", open && "rotate-180")} />
@@ -3260,7 +2704,7 @@ function PortfolioLockedState() {
     <div className="space-y-4 sm:space-y-6 w-full">
       <div className="flex items-center gap-3">
         <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-sunset-orange/10 border border-sunset-orange/15">
-          <BriefcaseBusiness className="w-5 h-5 text-sunset-orange" />
+          <PortfolioIcon className="w-5 h-5 text-sunset-orange" />
         </div>
         <div>
           <h1 className="text-xl font-bold tracking-tight text-snow-peak">Portfolio Tracker</h1>
@@ -3325,6 +2769,7 @@ export default function PortfoliosPage() {
   } = useWatchlist();
   const [showAddPanel, setShowAddPanel] = useState(false);
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
+  const [imports, setImports] = useState(0);
   const [editingPosition, setEditingPosition] = useState<EnrichedPosition | null>(null);
   const [transactionPosition, setTransactionPosition] = useState<EnrichedPosition | null>(null);
   const [contentView, setContentView] = useState<ContentView>("positions");
@@ -3703,12 +3148,13 @@ export default function PortfoliosPage() {
   const loadingCount = portfolio.activePortfolio?.positions.length ?? 0;
 
   return (
+    <MoneyCurrency.Provider value={portfolio.currency}>
     <div className="skeleton-wave space-y-4 sm:space-y-6 w-full">
       {/* ── Header ── */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-sunset-orange/10 border border-sunset-orange/15">
-            <BriefcaseBusiness className="w-5 h-5 text-sunset-orange" />
+            <PortfolioIcon className="w-5 h-5 text-sunset-orange" />
           </div>
           <div>
             <h1 className="text-xl font-bold tracking-tight text-snow-peak">Portfolio Tracker</h1>
@@ -3729,6 +3175,13 @@ export default function PortfoliosPage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <SegmentedTabs
+            items={CURRENCY_ITEMS}
+            value={portfolio.currency}
+            onChange={portfolio.setCurrency}
+            ariaLabel="Currency of the totals"
+            size="sm"
+          />
           <PortfolioSelector
             portfolios={portfolio.portfolios}
             activeId={portfolio.activePortfolioId}
@@ -3739,6 +3192,13 @@ export default function PortfoliosPage() {
           />
         </div>
       </div>
+
+      {portfolio.noRate.length > 0 ? (
+        <p role="alert" className="flex items-start gap-1.5 text-xs text-mist">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-golden-hour" aria-hidden />
+          No exchange rate right now, so the totals leave out {tickerList(portfolio.noRate)}.
+        </p>
+      ) : null}
 
       {/* ── KPI Summary ── */}
       {/* The page builds top to bottom on arrival. The steps are small and the
@@ -3755,8 +3215,14 @@ export default function PortfoliosPage() {
         <div className="flex min-w-0 flex-col gap-4">
           <div className="insight-enter flex flex-col xl:flex-1" style={enterDelay(0)}>
             <PortfolioEvolutionChart
+              portfolioId={portfolio.activePortfolioId}
+              isLoading={portfolio.isLoading}
               positions={portfolio.positions}
               transactionHistory={portfolio.transactionHistory}
+              opening={portfolio.opening}
+              currency={portfolio.currency}
+              // An import starts the chart again, on the user's own return.
+              key={imports}
             />
           </div>
           <div className="insight-enter" style={enterDelay(50)}>
@@ -3770,13 +3236,9 @@ export default function PortfoliosPage() {
           </div>
         </div>
 
-        {/* ── Allocation & Top Holdings ── */}
+        {/* ── Map, sectors and largest positions ── */}
         <div className="insight-enter min-w-0" style={enterDelay(100)}>
-          <AllocationBreakdown
-            positions={portfolio.positions}
-            summary={portfolio.summary}
-            isLoading={portfolio.isLoading}
-          />
+          <PortfolioMap positions={portfolio.positions} isLoading={portfolio.isLoading} />
         </div>
       </div>
 
@@ -4029,6 +3491,7 @@ export default function PortfoliosPage() {
             {contentView === "transactions" ? (
               <TransactionActivityFeed
                 transactions={portfolio.transactionHistory}
+                opening={portfolio.opening}
                 positions={portfolio.positions}
                 isLoading={portfolio.isLoading}
               />
@@ -4157,9 +3620,15 @@ export default function PortfoliosPage() {
         onRemove={portfolio.removePosition}
       />
 
-      <ImportCsvDialog
+      <ImportDialog
         open={isImportDialogOpen}
         onOpenChange={setIsImportDialogOpen}
+        portfolio={portfolio.activePortfolio}
+        onImportPositions={portfolio.importPositions}
+        onImportHistory={(history, tickers) => {
+          portfolio.importHistory(history, tickers);
+          setImports((n) => n + 1);
+        }}
         onImportFile={handleImportFile}
         onNotify={pushToast}
       />
@@ -4174,7 +3643,7 @@ export default function PortfoliosPage() {
           portfolio.applyTransaction(ticker, side, shares, price, transactionDate);
           pushToast({
             title: "Transaction added",
-            message: `${side.toUpperCase()} ${shares} ${ticker} @ ${formatCurrency(price)} registered successfully.`,
+            message: `${side.toUpperCase()} ${shares} ${ticker} @ ${formatQuote(price, transactionPosition?.quote?.currency)} registered successfully.`,
             variant: "success",
           });
         }}
@@ -4362,5 +3831,6 @@ export default function PortfoliosPage() {
         onClose={() => setToast(null)}
       />
     </div>
+    </MoneyCurrency.Provider>
   );
 }

@@ -12,7 +12,6 @@ import {
   Landmark,
   Calculator,
   ChartColumnStacked,
-  BriefcaseBusiness,
   SlidersHorizontal,
   Settings,
   LogOut,
@@ -21,6 +20,7 @@ import {
 } from "lucide-react";
 import { cn, enterDelay } from "@/lib/utils";
 import { ROUTES } from "@/lib/constants";
+import { PortfolioIcon } from "@/components/ui/portfolio-icon";
 import { Separator } from "@/components/ui/separator";
 import { TickerLogo } from "@/components/ui/ticker-logo";
 import { KoFiSupport } from "@/components/ui/kofi-support";
@@ -62,6 +62,11 @@ export const mainNav: NavItem[] = [
     icon: CalendarClock,
   },
   {
+    label: "Portfolios",
+    href: ROUTES.APP_PORTFOLIOS,
+    icon: PortfolioIcon,
+  },
+  {
     label: "Screener",
     href: ROUTES.APP_SCREENER,
     icon: SlidersHorizontal,
@@ -75,11 +80,6 @@ export const mainNav: NavItem[] = [
     label: "DCF Calculator",
     href: ROUTES.APP_DCF_CALCULATOR,
     icon: Calculator,
-  },
-  {
-    label: "Portfolios",
-    href: ROUTES.APP_PORTFOLIOS,
-    icon: BriefcaseBusiness,
   },
 ];
 

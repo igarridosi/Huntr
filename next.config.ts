@@ -93,7 +93,13 @@ const nextConfig: NextConfig = {
   // Transcripts became Tracks — insiders now, transcripts later, same
   // section. Old links keep working.
   async redirects() {
-    return [{ source: "/app/transcripts", destination: "/app/tracks", permanent: true }];
+    return [
+      { source: "/app/transcripts", destination: "/app/tracks", permanent: true },
+      // Here and not in a page that redirects: that one streams its loading
+      // screen first, with the wrong menu, and only then moves on.
+      { source: "/app/insights", destination: "/app", permanent: true },
+      { source: "/app/portfolio", destination: "/app/portfolios", permanent: true },
+    ];
   },
   async headers() {
     return [
