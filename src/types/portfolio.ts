@@ -109,7 +109,10 @@ export interface PortfolioSummary {
   sector_allocation: Record<string, number>;  // sector -> weight
   top_holding_weight: number;
   // Weighted metrics
-  weighted_pe: number;
+  /** Null when no company held has one. */
+  weighted_pe: number | null;
+  /** Share of the money in companies the P/E counts, 0-1. */
+  pe_coverage: number;
   weighted_dividend_yield: number;
   weighted_beta: number;
   realized_gain_loss: number;

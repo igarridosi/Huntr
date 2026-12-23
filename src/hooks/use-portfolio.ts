@@ -7,6 +7,7 @@ import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
 import { findKnownTickers, withSnapshots } from "@/lib/stock-snapshots";
 import { sectorGroups } from "@/lib/portfolio/sectors";
+import { weightedPe } from "@/lib/portfolio/weighted-metrics";
 import { applyImport, type ImportedPosition, type ImportMode } from "@/lib/portfolio/apply-import";
 import { addLot, costIn, originalOf, quotedLot, withoutOriginal } from "@/lib/portfolio/cost";
 import { useCloses } from "@/hooks/use-closes";
@@ -264,21 +265,15 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
   const sector_allocation = Object.fromEntries(sectorGroups(positions).map((g) => [g.sector, g.weight]));
 
   // Weighted metrics
-  let weighted_pe = 0;
   let weighted_dividend_yield = 0;
   let weighted_beta = 0;
-  let peWeightSum = 0;
+  const pe = weightedPe(positions);
 
   for (const p of positions) {
     if (!p.quote) continue;
-    if (p.quote.pe_ratio > 0 && p.quote.pe_ratio < 500) {
-      weighted_pe += p.quote.pe_ratio * p.weight;
-      peWeightSum += p.weight;
-    }
     weighted_dividend_yield += normalizeDividendYield(p.quote.dividend_yield ?? 0) * p.weight;
     weighted_beta += (p.quote.beta ?? 1) * p.weight;
   }
-  if (peWeightSum > 0) weighted_pe /= peWeightSum;
 
   return {
     total_market_value,
@@ -290,7 +285,8 @@ function computeSummary(positions: EnrichedPosition[]): PortfolioSummary {
     position_count: positions.length,
     sector_allocation,
     top_holding_weight: positions.length > 0 ? Math.max(...positions.map((p) => p.weight)) : 0,
-    weighted_pe: peWeightSum > 0 ? weighted_pe * peWeightSum : 0,
+    weighted_pe: pe.value,
+    pe_coverage: pe.coverage,
     weighted_dividend_yield,
     weighted_beta,
     realized_gain_loss: 0,

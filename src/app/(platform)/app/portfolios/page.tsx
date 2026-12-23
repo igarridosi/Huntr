@@ -1784,7 +1784,7 @@ function PortfolioMetrics({
             ))
           ) : (
             <>
-              <ValuationTile pe={summary.weighted_pe} beta={summary.weighted_beta} />
+              <ValuationTile pe={summary.weighted_pe} peCoverage={summary.pe_coverage} beta={summary.weighted_beta} />
               <IncomeTile yieldPct={summary.weighted_dividend_yield} annual={annualDividendIncome} />
               <ConcentrationTile
                 holding={topHolding ? { name: topHolding.ticker, weight: topHolding.weight } : null}
@@ -1820,8 +1820,11 @@ function MetricTile({
   );
 }
 
+/** Rounded down, so "100%" is only ever everything. */
+const coveredShare = (share: number) => (share < 0.01 ? "under 1%" : `${Math.floor(share * 100 + 1e-6)}%`);
+
 /** Weighted P/E with its earnings yield, and beta on a scale with the market marked at 1. */
-function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
+function ValuationTile({ pe, peCoverage, beta }: { pe: number | null; peCoverage: number; beta: number }) {
   const BETA_MAX = 2.5;
   const betaPos = Math.min(Math.max(beta, 0), BETA_MAX) / BETA_MAX;
   const marketPos = 1 / BETA_MAX;
@@ -1839,8 +1842,8 @@ function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
       <div className="grid grid-cols-2 gap-4">
         <div>
           <p className="text-[11px] text-mist">Weighted P/E</p>
-          <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-snow-peak">{pe > 0 ? `${pe.toFixed(1)}x` : "—"}</p>
-          {pe > 0 ? <p className="text-[11px] text-mist/70">{(100 / pe).toFixed(1)}% earnings yield</p> : null}
+          <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-snow-peak">{pe != null ? `${pe.toFixed(1)}x` : "—"}</p>
+          {pe != null ? <p className="text-[11px] text-mist/70">{(100 / pe).toFixed(1)}% earnings yield</p> : null}
         </div>
         <div>
           <p className="text-[11px] text-mist">Weighted beta</p>
@@ -1871,6 +1874,11 @@ function ValuationTile({ pe, beta }: { pe: number; beta: number }) {
         </div>
       ) : null}
       <p className="mt-2 text-[11px] leading-snug text-mist/75">{betaNote}</p>
+      <p className="mt-1 text-[11px] leading-snug text-mist/75">
+        {pe != null
+          ? `P/E covers ${coveredShare(peCoverage)} of the portfolio: companies with losses and funds are left out.`
+          : "No P/E: companies with losses and funds have none to count."}
+      </p>
     </MetricTile>
   );
 }
