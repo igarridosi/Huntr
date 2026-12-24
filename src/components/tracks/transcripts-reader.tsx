@@ -49,6 +49,8 @@ export function TranscriptsReader({ ticker, quarter: chosen, onChange, allowance
   const [recent, remember] = useRecentTracks();
   const [view, setView] = useState<View>("summary");
   const [focus, setFocus] = useState<TurnFocus | null>(null);
+  /** Kept from one quarter to the next, to follow a word across them. */
+  const [query, setQuery] = useState("");
   /** The quarter the reader agreed to spend a credit on. */
   const [agreed, setAgreed] = useState<string | null>(null);
 
@@ -59,10 +61,12 @@ export function TranscriptsReader({ ticker, quarter: chosen, onChange, allowance
 
   const choose = (next: string) => {
     setFocus(null);
-    setView("summary");
+    // Whoever is following a word wants to see it in the next call as well.
+    setView(view === "text" && query.trim() ? "text" : "summary");
     onChange({ quarter: next });
   };
   const showTurn = ({ quarter: cited, turn }: Cite) => {
+    setQuery("");
     setFocus({ quarter: cited, turn, from: quarter! });
     setView("text");
     if (cited !== quarter) onChange({ quarter: cited });
@@ -84,7 +88,14 @@ export function TranscriptsReader({ ticker, quarter: chosen, onChange, allowance
     <div className="grid items-start gap-4 lg:grid-cols-[19rem_minmax(0,1fr)]">
       {/* Above the panel beside it: the suggestions drop over it. */}
       <MaterialPanel className="relative z-20 min-w-0 space-y-4 lg:sticky lg:top-20">
-        <TickerPicker key={ticker} value={ticker} onPick={(t) => onChange({ ticker: t, quarter: null })} />
+        <TickerPicker
+          key={ticker}
+          value={ticker}
+          onPick={(t) => {
+            setQuery("");
+            onChange({ ticker: t, quarter: null });
+          }}
+        />
         <p className="text-xs leading-relaxed text-mist" aria-live="polite">
           <span className="font-medium text-snow-peak">
             {left} of {MAX_COMPANIES} companies left today
@@ -132,6 +143,8 @@ export function TranscriptsReader({ ticker, quarter: chosen, onChange, allowance
           focus={focus?.quarter === quarter ? focus : null}
           onCite={showTurn}
           onBack={backToSummary}
+          query={query}
+          onQuery={setQuery}
         />
       ) : transcript.isFetching ? (
         <Opening label={`${ticker} ${labelOf(quarter)}`} saved={listed?.saved ?? false} />
@@ -242,6 +255,8 @@ function Opened({
   focus,
   onCite,
   onBack,
+  query,
+  onQuery,
 }: {
   transcript: OpenedTranscript;
   name: string | undefined;
@@ -251,6 +266,8 @@ function Opened({
   focus: TurnFocus | null;
   onCite: (cite: Cite) => void;
   onBack: (from: string) => void;
+  query: string;
+  onQuery: (query: string) => void;
 }) {
   const { ticker, summary, turns } = transcript;
   return (
@@ -269,7 +286,7 @@ function Opened({
       </header>
 
       {view === "text" ? (
-        <TranscriptText turns={turns} focus={focus} onBack={onBack} />
+        <TranscriptText key={`${ticker} ${quarterKey(transcript)}`} turns={turns} focus={focus} onBack={onBack} query={query} onQuery={onQuery} />
       ) : summary ? (
         <SummaryView summary={summary} onCite={onCite} />
       ) : (

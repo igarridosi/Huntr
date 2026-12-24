@@ -17,10 +17,26 @@ export const toTurns = (raw: readonly RawTurn[]): TranscriptTurn[] =>
 const PARAGRAPH = 480;
 
 /**
+ * The space after a sentence. "e.l.f. Beauty" does not end one: two letters
+ * or digits must come before the full stop.
+ */
+const SENTENCE_GAP = /(?<=[a-z0-9%)]{2}[.!?])\s+(?=[A-Z"'])/;
+
+/** Where each sentence of a paragraph starts and ends. */
+export function sentences(text: string): [start: number, end: number][] {
+  const out: [number, number][] = [];
+  let start = 0;
+  for (const gap of text.matchAll(new RegExp(SENTENCE_GAP, "g"))) {
+    out.push([start, gap.index]);
+    start = gap.index + gap[0].length;
+  }
+  return [...out, [start, text.length]];
+}
+
+/**
  * Where to break a turn on the page. The provider sends ten minutes of
  * speech as one line; it is cut after a sentence every few lines, and not a
- * word is changed. "e.l.f. Beauty" does not end a sentence: two letters or
- * digits must come before the full stop.
+ * word is changed.
  */
 export function paragraphs(text: string): string[] {
   return text
@@ -30,7 +46,7 @@ export function paragraphs(text: string): string[] {
     .flatMap((line) => {
       const out: string[] = [];
       let current = "";
-      for (const sentence of line.split(/(?<=[a-z0-9%)]{2}[.!?])\s+(?=[A-Z"'])/)) {
+      for (const sentence of line.split(SENTENCE_GAP)) {
         current = current ? `${current} ${sentence}` : sentence;
         if (current.length >= PARAGRAPH) {
           out.push(current);
