@@ -15,7 +15,6 @@ import { getAlphaEarningsQuarters, getAlphaStatements, getFinancialsFromAlphaVan
 import { repairAlphaFinancials } from "@/lib/api/alpha-repair";
 import { getCachedDataState, setCachedData, withSingleFlight, getBatchCachedScreenerMetrics } from "@/lib/api/cache";
 import type { ScreenerMetrics } from "@/lib/api/cache";
-import type { TranscriptDocument, TranscriptPeriod } from "@/types/transcript";
 import { getSECFundamentals } from "@/lib/api/sec-edgar";
 import { getEpsTrend, getFxRate, getShareBasis, type YahooShareBasis } from "@/lib/api/yahoo";
 import { readNtmSnapshots } from "@/lib/api/forward-eps";
@@ -257,26 +256,6 @@ export async function prewarmEarningsDetailCacheForTickers(
   tickers: string[]
 ): Promise<{ total: number; warmed: number; failed: string[] }> {
   return prewarmEarningsDetailCacheForTickersService(sanitizeTickers(tickers));
-}
-
-export async function fetchTranscriptPeriods(
-  ticker: string
-): Promise<TranscriptPeriod[]> {
-  return dataService.getTranscriptPeriods(sanitizeTicker(ticker));
-}
-
-export async function fetchTranscriptDocument(
-  ticker: string,
-  year: number,
-  quarter: number
-): Promise<TranscriptDocument | null> {
-  const t = sanitizeTicker(ticker);
-  const y = Math.trunc(Number(year));
-  const q = Math.trunc(Number(quarter));
-  if (!Number.isFinite(y) || y < 1990 || y > 2100)
-    throw new Error("Invalid year");
-  if (q < 1 || q > 4) throw new Error("Invalid quarter");
-  return dataService.getTranscriptDocument(t, y, q);
 }
 
 /**

@@ -41,10 +41,6 @@ import {
   prewarmEarningsDetailCacheForTickers,
   type EarningsDetailData,
 } from "./earnings-detail";
-import {
-  getTranscriptPeriods,
-  getTranscriptDocument,
-} from "./transcripts";
 import { getCachedDataState } from "./cache";
 import { repairAlphaFinancials } from "./alpha-repair";
 import { withDefinedCashFlow } from "@/lib/dcf/free-cash-flow";
@@ -472,8 +468,6 @@ export async function getWatchlistTickers(): Promise<string[]> {
 export {
   getEarningsDetailData,
   prewarmEarningsDetailCacheForTickers,
-  getTranscriptPeriods,
-  getTranscriptDocument,
 };
 
 export type {
