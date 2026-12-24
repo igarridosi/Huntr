@@ -9,7 +9,7 @@ vi.mock("../cache", () => ({
 }));
 
 import { fetchEarningsCallTranscript } from "../alphavantage";
-import { toTurns } from "@/lib/transcripts/turns";
+import { paragraphs, toTurns } from "@/lib/transcripts/turns";
 
 const KEY = "SECRETKEY123";
 const fetched = vi.fn();
@@ -51,6 +51,15 @@ describe("reading a transcript", () => {
   it("does not take whoever opens the call for the operator", () => {
     const [turn] = toTurns([{ speaker: "Di Sol", title: "Vice President of Investor Relations / Operator", content: "Hi", sentiment: null }]);
     expect(turn.role).toBe("executive");
+  });
+
+  it("breaks a long turn into paragraphs without touching a word", () => {
+    const text = "We are proud of e.l.f. Beauty and its 36% growth. ".repeat(60).trim();
+    const got = paragraphs(text);
+    expect(got.length).toBeGreaterThan(3);
+    expect(got.join(" ")).toBe(text);
+    expect(got.every((p) => p.startsWith("We are") && p.endsWith("growth."))).toBe(true);
+    expect(paragraphs("One.\n\nTwo.")).toEqual(["One.", "Two."]);
   });
 
   it("asks once, for the fiscal quarter", async () => {

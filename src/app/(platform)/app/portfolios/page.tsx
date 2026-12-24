@@ -34,9 +34,6 @@ import {
   History,
   LayoutList,
   List,
-  Lock,
-  UserPlus,
-  LogIn,
   Wallet,
   Eye,
   EyeOff,
@@ -75,6 +72,7 @@ import { PortfolioMap } from "@/components/portfolio/portfolio-map";
 import { PortfolioCorrelation } from "@/components/portfolio/portfolio-correlation";
 import { PriceGhost } from "@/components/stock/price-ghost";
 import { SectionTitle } from "@/components/portfolio/section-title";
+import { AccountGate } from "@/components/auth/account-gate";
 import { usePortfolio } from "@/hooks/use-portfolio";
 import { MoneyCurrency, useMoney } from "@/components/portfolio/money";
 import { formatAvgCost } from "@/lib/portfolio/cost";
@@ -88,7 +86,6 @@ import { useBatchPeriodPerformance, useSearch } from "@/hooks/use-stock-data";
 import { formatCurrency, formatPercent, cn, enterDelay } from "@/lib/utils";
 import { useChartColors } from "@/hooks/use-chart-colors";
 import { useSupabase } from "@/providers/supabase-provider";
-import { ROUTES } from "@/lib/constants";
 import type {
   DisplayCurrency,
   EnrichedPosition,
@@ -2752,36 +2749,10 @@ function PortfolioLockedState() {
         </div>
       </div>
 
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center gap-4 px-6 py-16 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-sunset-orange/10 text-sunset-orange">
-            <Lock className="h-6 w-6" />
-          </div>
-          <div className="space-y-1.5 max-w-sm">
-            <p className="text-base font-semibold text-snow-peak">
-              Create a free account to track your portfolio
-            </p>
-            <p className="text-xs leading-relaxed text-mist">
-              Portfolio tracking is only available to registered users — sign up free to
-              add positions, track P&amp;L, and monitor risk metrics.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2 pt-2">
-            <Link href={ROUTES.SIGNUP}>
-              <Button className="gap-1.5 w-full sm:w-auto">
-                <UserPlus className="w-3.5 h-3.5" />
-                Create free account
-              </Button>
-            </Link>
-            <Link href={ROUTES.LOGIN}>
-              <Button variant="ghost" className="gap-1.5 w-full sm:w-auto">
-                <LogIn className="w-3.5 h-3.5" />
-                I already have an account
-              </Button>
-            </Link>
-          </div>
-        </CardContent>
-      </Card>
+      <AccountGate
+        title="Create a free account to track your portfolio"
+        text="Portfolio tracking is only available to registered users — sign up free to add positions, track P&L, and monitor risk metrics."
+      />
     </div>
   );
 }

@@ -13,3 +13,30 @@ export function roleOf(title: string, speaker: string): SpeakerRole {
 
 export const toTurns = (raw: readonly RawTurn[]): TranscriptTurn[] =>
   raw.map(({ speaker, title, content }, i) => ({ n: i + 1, speaker, title, role: roleOf(title, speaker), text: content }));
+
+const PARAGRAPH = 480;
+
+/**
+ * Where to break a turn on the page. The provider sends ten minutes of
+ * speech as one line; it is cut after a sentence every few lines, and not a
+ * word is changed. "e.l.f. Beauty" does not end a sentence: two letters or
+ * digits must come before the full stop.
+ */
+export function paragraphs(text: string): string[] {
+  return text
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .flatMap((line) => {
+      const out: string[] = [];
+      let current = "";
+      for (const sentence of line.split(/(?<=[a-z0-9%)]{2}[.!?])\s+(?=[A-Z"'])/)) {
+        current = current ? `${current} ${sentence}` : sentence;
+        if (current.length >= PARAGRAPH) {
+          out.push(current);
+          current = "";
+        }
+      }
+      return current ? [...out, current] : out;
+    });
+}

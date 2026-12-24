@@ -19,7 +19,7 @@ const TICKER_RE = /^[A-Z0-9.\-]{1,12}$/;
 /**
  * Tracks: what a company's management does and says, from its own filings.
  * The tab and the company live in the URL, so a ticker page or a shared
- * link can open straight onto one company's insider record.
+ * link can open straight onto one company's record.
  */
 function Tracks() {
   const params = useSearchParams();
@@ -30,14 +30,20 @@ function Tracks() {
   const raw = (params.get("ticker") ?? "").toUpperCase();
   const ticker = TICKER_RE.test(raw) ? raw : "";
 
+  const quarter = params.get("q");
+
   const go = useCallback(
-    (next: { tab?: Tab; ticker?: string }) => {
+    (next: { tab?: Tab; ticker?: string; quarter?: string | null }) => {
       const q = new URLSearchParams(params.toString());
       if (next.tab) q.set("tab", next.tab);
       if (next.ticker !== undefined) {
         if (next.ticker) q.set("ticker", next.ticker);
         else q.delete("ticker");
+        // A quarter belongs to its company.
+        q.delete("q");
       }
+      if (next.quarter) q.set("q", next.quarter);
+      else if (next.quarter === null) q.delete("q");
       router.replace(`${pathname}?${q.toString()}`, { scroll: false });
     },
     [params, pathname, router]
@@ -52,13 +58,13 @@ function Tracks() {
           </div>
           <div>
             <h1 className="text-2xl font-bold leading-tight tracking-[-0.02em] text-snow-peak">Tracks</h1>
-            <p className="mt-0.5 text-xs text-mist">What management does and says, from its own filings.</p>
+            <p className="mt-0.5 text-xs text-mist">What management does and says, from its own filings and calls.</p>
           </div>
         </div>
         <SegmentedTabs items={TABS} value={tab} onChange={(t) => go({ tab: t })} ariaLabel="Tracks section" />
       </header>
 
-      {tab === "insiders" ? <InsidersPanel ticker={ticker} onTicker={(t) => go({ ticker: t })} /> : <TranscriptsPanel />}
+      {tab === "insiders" ? <InsidersPanel ticker={ticker} onTicker={(t) => go({ ticker: t })} /> : <TranscriptsPanel ticker={ticker} quarter={quarter} onChange={go} />}
     </div>
   );
 }
