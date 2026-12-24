@@ -14,6 +14,7 @@
  * or API Route Handlers — NEVER in Client Components.
  */
 
+import type { ReportedQuarter } from "@/lib/transcripts/periods";
 import YahooFinance from "yahoo-finance2";
 import type {
   YahooQuoteSummaryResult,
@@ -1724,6 +1725,33 @@ export async function getClosesSince(symbol: string, from: string): Promise<Clos
     console.error(`[Yahoo] Closes since ${from} failed for ${key}:`, error);
     return null;
   }
+}
+
+/**
+ * The last quarters reported, under the company's own fiscal names ("2Q2027"),
+ * which Yahoo gives for the last four. Throws when Yahoo could not be asked.
+ */
+export async function getReportedQuarters(ticker: string): Promise<ReportedQuarter[]> {
+  const key = ticker.toUpperCase();
+  const cached = await getCachedData<{ quarters: ReportedQuarter[] }>(key, "reported-quarters-v1", TTL.EARNINGS_INSIGHT);
+  if (cached && Array.isArray(cached.quarters) && cached.quarters.length > 0) return cached.quarters;
+
+  const raw = (await fetchFromYahoo(key, ["earnings"])) as unknown as {
+    earnings?: { earningsChart?: { quarterly?: Array<{ fiscalQuarter?: unknown; periodEndDate?: unknown; reportedDate?: unknown }> } };
+  };
+  // Midnight UTC is a bare day; any other hour is a moment in New York.
+  const day = (seconds: unknown) =>
+    typeof seconds === "number"
+      ? new Date(seconds * 1000).toLocaleDateString("en-CA", { timeZone: seconds % 86_400 === 0 ? "UTC" : "America/New_York" })
+      : null;
+  const quarters = (raw.earnings?.earningsChart?.quarterly ?? []).flatMap((row) => {
+    const ended = day(row.periodEndDate);
+    return typeof row.fiscalQuarter === "string" && ended
+      ? [{ fiscal: row.fiscalQuarter, ended, reported: day(row.reportedDate) }]
+      : [];
+  });
+  if (quarters.length > 0) await setCachedData(key, "reported-quarters-v1", { quarters });
+  return quarters;
 }
 
 /** The listings Yahoo has for an ISIN, best first. Null when it could not be asked. */

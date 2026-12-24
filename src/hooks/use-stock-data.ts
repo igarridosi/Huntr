@@ -14,7 +14,6 @@ import type {
   PeriodType,
 } from "@/types/financials";
 import type { SearchEntry } from "@/lib/mock-data/search-index";
-import type { TranscriptDocument, TranscriptPeriod } from "@/types/transcript";
 import {
   fetchStockProfile,
   fetchStockQuote,
@@ -28,8 +27,6 @@ import {
   fetchCompanyFinancials,
   fetchSearchTickers,
   fetchInsiderActivity,
-  fetchTranscriptPeriods,
-  fetchTranscriptDocument,
   fetchScreenerMetrics,
 } from "@/app/actions/stock";
 import type { HuntingGroundMetrics, ScreenerMetrics } from "@/lib/api/cache";
@@ -442,35 +439,6 @@ export function useInsiderActivity(ticker: string, enabled: boolean = true) {
   }, [t, pending, enabled, queryClient]);
 
   return query;
-}
-
-// ---------- Transcripts ----------
-
-export function useTranscriptPeriods(ticker: string, enabled: boolean = true) {
-  return useQuery<TranscriptPeriod[]>({
-    queryKey: QUERY_KEYS.TRANSCRIPT_PERIODS(ticker.toUpperCase()),
-    queryFn: () => fetchTranscriptPeriods(ticker),
-    staleTime: STALE_TIMES.STATIC,
-    enabled: enabled && !!ticker,
-  });
-}
-
-export function useTranscriptDocument(
-  ticker: string,
-  year: number | null,
-  quarter: number | null,
-  enabled: boolean = true
-) {
-  return useQuery<TranscriptDocument | null>({
-    queryKey: QUERY_KEYS.TRANSCRIPT_DOCUMENT(
-      ticker.toUpperCase(),
-      year ?? 0,
-      quarter ?? 0
-    ),
-    queryFn: () => fetchTranscriptDocument(ticker, year ?? 0, quarter ?? 0),
-    staleTime: STALE_TIMES.STATIC,
-    enabled: enabled && !!ticker && year != null && quarter != null,
-  });
 }
 
 // ---------- Screener enrichment metrics (beta, earnings_growth, revenue_growth) ----------

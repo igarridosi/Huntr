@@ -44,6 +44,10 @@ yarn-error.log*
 # vercel
 .vercel
 
+# Transcripts exported to write a summary from, and the summaries themselves:
+# the text belongs to its provider
+/.transcripts/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

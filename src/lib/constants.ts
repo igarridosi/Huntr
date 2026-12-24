@@ -38,9 +38,6 @@ export const QUERY_KEYS = {
   STOCK_BUYBACK: (tickersKey: string) => ["stock", "buyback", tickersKey] as const,
   STOCK_EARNINGS_INSIGHTS: (tickersKey: string) => ["stock", "earnings-insights", tickersKey] as const,
   INSIDERS: (ticker: string) => ["insiders", ticker] as const,
-  TRANSCRIPT_PERIODS: (ticker: string) => ["transcript", "periods", ticker] as const,
-  TRANSCRIPT_DOCUMENT: (ticker: string, year: number, quarter: number) =>
-    ["transcript", "document", ticker, year, quarter] as const,
   MARKET_INDICES: ["market", "indices"] as const,
   MARKET_NEWS: (symbolsKey: string) => ["market", "news", symbolsKey] as const,
   NEWS_SUMMARY: (symbol: string, id: string) => ["market", "news-summary", symbol, id] as const,

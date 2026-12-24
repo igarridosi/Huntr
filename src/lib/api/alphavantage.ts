@@ -8,6 +8,8 @@ import type { EarningsInsight, StockProfile, StockQuote } from "@/types/stock";
 import { buildTickerLogoUrl, normalizeWebsiteUrl } from "@/lib/logo";
 import { getCachedDataState, setCachedData, withSingleFlight } from "./cache";
 import { repairAlphaFinancials } from "./alpha-repair";
+import type { FiscalQuarter, RawTurn } from "@/types/transcript";
+import { quarterKey } from "@/lib/transcripts/periods";
 import { createHash } from "crypto";
 
 type AlphaFunction =
@@ -16,8 +18,7 @@ type AlphaFunction =
   | "INCOME_STATEMENT"
   | "BALANCE_SHEET"
   | "CASH_FLOW"
-  | "EARNINGS"
-  | "EARNINGS_CALL_TRANSCRIPT";
+  | "EARNINGS";
 const ALPHA_MIN_INTERVAL_MS = 13_000;
 const ALPHA_THROTTLE_RETRY_MS = 2_000;
 const ALPHA_MAX_RETRIES = 2;
@@ -103,7 +104,7 @@ function isAlphaRateLimitMessage(message: string): boolean {
 }
 
 function getAlphaPayloadMessage(
-  payload: AlphaFinancialResponse | AlphaEarningsResponse | AlphaTranscriptResponse
+  payload: AlphaFinancialResponse | AlphaEarningsResponse
 ): { message: string; throttled: boolean } | null {
   const errorMessage = (payload as Record<string, unknown>)["Error Message"] as string | undefined
     ?? payload.ErrorMessage;
@@ -147,18 +148,6 @@ interface AlphaEarningsResponse {
   symbol?: string;
   annualEarnings?: AlphaEarningsPoint[];
   quarterlyEarnings?: AlphaEarningsPoint[];
-  Note?: string;
-  Information?: string;
-  ErrorMessage?: string;
-}
-
-interface AlphaTranscriptResponse {
-  symbol?: string;
-  quarter?: string;
-  year?: string;
-  date?: string;
-  content?: string;
-  transcript?: string;
   Note?: string;
   Information?: string;
   ErrorMessage?: string;
@@ -219,14 +208,6 @@ interface AlphaGlobalQuoteResponse {
   Note?: string;
   Information?: string;
   ErrorMessage?: string;
-}
-
-export interface AlphaTranscriptDocument {
-  ticker: string;
-  year: number;
-  quarter: number;
-  published_at: string | null;
-  content: string;
 }
 
 interface AlphaBundle {
@@ -299,9 +280,8 @@ function toDateString(date: Date): string {
 async function fetchAlphaFunction(
   symbol: string,
   fn: AlphaFunction,
-  apiKey: string,
-  extraParams?: Record<string, string>
-): Promise<AlphaFinancialResponse | AlphaEarningsResponse | AlphaTranscriptResponse> {
+  apiKey: string
+): Promise<AlphaFinancialResponse | AlphaEarningsResponse> {
   const throttleState = await readAlphaThrottleState(apiKey);
   if (throttleState) {
     throw new AlphaThrottleError(
@@ -309,16 +289,9 @@ async function fetchAlphaFunction(
     );
   }
 
-  const serializedParams = extraParams
-    ? Object.entries(extraParams)
-        .map(([k, v]) => `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .join("")
-    : "";
-
   const url =
     `https://www.alphavantage.co/query?function=${fn}` +
     `&symbol=${encodeURIComponent(symbol)}` +
-    serializedParams +
     `&apikey=${encodeURIComponent(apiKey)}`;
 
   const controller = new AbortController();
@@ -337,8 +310,7 @@ async function fetchAlphaFunction(
 
     const payload = (await response.json()) as
       | AlphaFinancialResponse
-      | AlphaEarningsResponse
-      | AlphaTranscriptResponse;
+      | AlphaEarningsResponse;
     const alphaMessage = getAlphaPayloadMessage(payload);
     if (alphaMessage?.throttled) {
       throw new AlphaThrottleError(`AlphaVantage rate limited on ${fn}: ${alphaMessage.message}`);
@@ -745,9 +717,8 @@ async function runAlphaRateLimited<T>(operation: () => Promise<T>): Promise<T> {
 async function fetchWithRetry(
   symbol: string,
   fn: AlphaFunction,
-  apiKey: string,
-  extraParams?: Record<string, string>
-): Promise<AlphaFinancialResponse | AlphaEarningsResponse | AlphaTranscriptResponse> {
+  apiKey: string
+): Promise<AlphaFinancialResponse | AlphaEarningsResponse> {
   let lastError: unknown;
 
   for (let attempt = 0; attempt < ALPHA_MAX_RETRIES; attempt += 1) {
@@ -757,7 +728,7 @@ async function fetchWithRetry(
     }
 
     try {
-      return await runAlphaRateLimited(() => fetchAlphaFunction(symbol, fn, apiKey, extraParams));
+      return await runAlphaRateLimited(() => fetchAlphaFunction(symbol, fn, apiKey));
     } catch (error) {
       lastError = error;
       const isThrottled = isAlphaThrottleError(error);
@@ -1325,55 +1296,56 @@ export async function getQuarterlyRevenueMapFromAlpha(
   }
 }
 
-export async function getEarningsCallTranscriptFromAlphaVantage(
-  ticker: string,
-  year: number,
-  quarter: number,
-  apiKey: string
-): Promise<AlphaTranscriptDocument | null> {
+/** Earnings calls are long: the answer can take well over the usual limit. */
+const TRANSCRIPT_TIMEOUT_MS = 25_000;
+
+export type TranscriptFetch =
+  | { status: "found"; turns: RawTurn[] }
+  | { status: "missing" }
+  | { status: "limit" }
+  | { status: "error" };
+
+/**
+ * The transcript of one fiscal quarter's earnings call, in a single request:
+ * no variants and no retries, because each one spends the day's allowance.
+ *
+ * It stays out of the queue and the cooldown the financials share. A limit
+ * reached here is reported to whoever asked and written nowhere, so running
+ * out of transcripts never stops the rest of the data. Provider messages are
+ * not logged: the one about the limit quotes the API key.
+ */
+export async function fetchEarningsCallTranscript(ticker: string, period: FiscalQuarter, apiKey: string): Promise<TranscriptFetch> {
   const symbol = ticker.toUpperCase();
-  const normalizedQuarter = Math.min(Math.max(Math.trunc(quarter), 1), 4);
-  const variants: Array<Record<string, string>> = [
-    { quarter: `${year}Q${normalizedQuarter}` },
-    { quarter: `Q${normalizedQuarter}`, year: String(year) },
-    { quarter: String(normalizedQuarter), year: String(year) },
-  ];
+  const quarter = quarterKey(period);
+  const query = new URLSearchParams({ function: "EARNINGS_CALL_TRANSCRIPT", symbol, quarter, apikey: apiKey });
+  try {
+    const response = await fetch(`https://www.alphavantage.co/query?${query}`, {
+      headers: { "User-Agent": "Huntr/1.0" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(TRANSCRIPT_TIMEOUT_MS),
+    });
+    if (response.status === 429) return { status: "limit" };
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    const payload = (await response.json()) as { quarter?: unknown; transcript?: unknown } & AlphaFinancialResponse;
+    const message = getAlphaPayloadMessage(payload);
+    if (message?.throttled) return { status: "limit" };
+    if (message || !Array.isArray(payload.transcript)) throw new Error("unexpected answer");
+    if (typeof payload.quarter === "string" && payload.quarter !== quarter) throw new Error("another quarter's transcript");
 
-  for (const params of variants) {
-    try {
-      const raw = (await fetchWithRetry(
-        symbol,
-        "EARNINGS_CALL_TRANSCRIPT",
-        apiKey,
-        params
-      )) as AlphaTranscriptResponse | AlphaTranscriptResponse[];
-
-      const payload = Array.isArray(raw) ? raw[0] : raw;
-      if (!payload) continue;
-
-      const rawContent = payload.content ?? payload.transcript ?? "";
-      const content = rawContent.trim();
-      if (!content) continue;
-
-      const parsedDate = payload.date ? getDate(payload.date) : null;
-      const publishedAt =
-        parsedDate && !Number.isNaN(parsedDate.getTime())
-          ? toDateString(parsedDate)
-          : null;
-
-      return {
-        ticker: symbol,
-        year,
-        quarter: normalizedQuarter,
-        published_at: publishedAt,
-        content,
-      };
-    } catch {
-      continue;
-    }
+    const turns = payload.transcript.flatMap((row: Record<string, unknown> | null): RawTurn[] => {
+      const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+      const content = text(row?.content);
+      if (!content) return [];
+      const sentiment = Number.parseFloat(String(row?.sentiment));
+      return [{ speaker: text(row?.speaker) || "Unknown speaker", title: text(row?.title), content, sentiment: Number.isFinite(sentiment) ? sentiment : null }];
+    });
+    return turns.length > 0 ? { status: "found", turns } : { status: "missing" };
+  } catch (error) {
+    // Never the request itself: its address carries the key.
+    const reason = error instanceof Error ? (error.name === "TimeoutError" ? "timed out" : error.message) : "failed";
+    console.error(`[AlphaVantage] Transcript ${symbol} ${quarter}: ${reason.replaceAll(apiKey, "***")}`);
+    return { status: "error" };
   }
-
-  return null;
 }
 
 // ─────────────────────────────────────────────────────────

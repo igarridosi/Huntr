@@ -1,0 +1,43 @@
+{
+  "ticker": "ACME",
+  "quarter": "2027Q2",
+  "previousQuarter": "2027Q1",
+  "conclusion": {
+    "text": "Sales grew faster than the quarter before, but freight took back most of the gain. Management raised its sales outlook and left the margin one alone.",
+    "cites": [{ "quarter": "2027Q2", "turn": 2 }]
+  },
+  "metrics": [
+    {
+      "name": "Net sales",
+      "previous": { "text": "$200 million", "cites": [{ "quarter": "2027Q1", "turn": 2 }] },
+      "current": { "text": "$220 million", "cites": [{ "quarter": "2027Q2", "turn": 2 }] }
+    },
+    {
+      "name": "Gross margin",
+      "previous": { "text": "41%", "cites": [{ "quarter": "2027Q1", "turn": 2 }] },
+      "current": { "text": "40.5%", "cites": [{ "quarter": "2027Q2", "turn": 2 }] }
+    },
+    {
+      "name": "New stores",
+      "previous": null,
+      "current": { "text": "12", "cites": [{ "quarter": "2027Q2", "turn": 2 }] }
+    }
+  ],
+  "beneathTheSurface": [
+    {
+      "text": "Sales rose 10% from one quarter to the next, while the call only spoke of the yearly rate.",
+      "cites": [{ "quarter": "2027Q1", "turn": 2 }, { "quarter": "2027Q2", "turn": 2 }],
+      "calculated": [{ "value": "10%", "operation": "(220 - 200) / 200 * 100" }]
+    }
+  ],
+  "openQuestions": [
+    {
+      "text": "Asked when freight costs would ease, the CFO gave no date. In Q1 they were called temporary.",
+      "cites": [{ "quarter": "2027Q2", "turn": 4 }, { "quarter": "2027Q1", "turn": 2 }]
+    }
+  ],
+  "watchNext": {
+    "good": [{ "text": "Gross margin back above 41%.", "cites": [{ "quarter": "2027Q1", "turn": 2 }] }],
+    "bad": [{ "text": "Freight mentioned again without a date.", "cites": [{ "quarter": "2027Q2", "turn": 4 }] }]
+  }
+}
