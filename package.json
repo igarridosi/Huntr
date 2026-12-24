@@ -10,7 +10,9 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "transcripts:export": "vite-node --config vitest.config.ts scripts/transcripts/export.ts",
+    "transcripts:import": "vite-node --config vitest.config.ts scripts/transcripts/import.ts"
   },
   "dependencies": {
     "@radix-ui/react-tooltip": "^1.2.8",
