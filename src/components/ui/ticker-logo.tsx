@@ -1,9 +1,8 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { GENERIC_LOGO, logoCandidates } from "@/lib/logo";
 import { cn } from "@/lib/utils";
-
-const DEFAULT_FALLBACK_SRC = "https://www.allinvestview.com/favicon.ico";
 
 interface TickerLogoProps {
   ticker: string;
@@ -20,19 +19,9 @@ export function TickerLogo({
   className,
   imageClassName,
   fallbackClassName,
-  fallbackSrc = DEFAULT_FALLBACK_SRC,
+  fallbackSrc = GENERIC_LOGO,
 }: TickerLogoProps) {
-  const symbol = ticker.toUpperCase();
-  const candidates = useMemo(() => {
-    const list = [
-      `https://assets.parqet.com/logos/symbol/${encodeURIComponent(symbol)}?format=png`,
-      `https://eodhd.com/img/logos/US/${encodeURIComponent(symbol)}.png`,
-      src,
-      fallbackSrc,
-    ].filter((value): value is string => !!value);
-
-    return Array.from(new Set(list));
-  }, [src, symbol, fallbackSrc]);
+  const candidates = useMemo(() => logoCandidates(ticker, src, fallbackSrc), [ticker, src, fallbackSrc]);
 
   const [sourceIndex, setSourceIndex] = useState(0);
   const [currentSrc, setCurrentSrc] = useState(candidates[0] ?? fallbackSrc);
