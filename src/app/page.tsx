@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { HeroForest } from "@/components/landing/hero-forest";
 import { Features } from "@/components/landing/features";
 import { Preview } from "@/components/landing/preview";
@@ -11,6 +12,9 @@ import { LandingSideMenu } from "@/components/landing/side-menu";
 import { Journey, JourneyStep } from "@/components/landing/journey";
 import { LandingNav } from "@/components/landing/landing-nav";
 import { LandingBackdrop } from "@/components/landing/backdrop";
+
+// Only here: in the root layout every page would claim to be this one.
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 export default function Home() {
   return (

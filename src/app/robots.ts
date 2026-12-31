@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { SITE_URL } from "@/lib/site";
 
 /**
  * Served at /robots.txt by the App Router.
@@ -14,6 +15,6 @@ export default function robots(): MetadataRoute.Robots {
       allow: "/",
       disallow: ["/api/", "/app/settings"],
     },
-    sitemap: "https://huntrvalue.me/sitemap.xml",
+    sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }

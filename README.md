@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/igarridosi/Huntr/actions/workflows/ci.yml/badge.svg)](https://github.com/igarridosi/Huntr/actions/workflows/ci.yml)
 
-Live at [huntrvalue.me](https://huntrvalue.me/).
+Live at [huntrstocks.com](https://huntrstocks.com/).
 
 Huntr works out what a company is actually worth and tells you whether today's price is cheap or expensive. It is built for people who invest in individual companies and want to check the numbers themselves instead of trusting a headline multiple.
 
