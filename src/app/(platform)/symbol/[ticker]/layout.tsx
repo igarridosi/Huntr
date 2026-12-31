@@ -1,6 +1,7 @@
 import { Metadata } from "next";
 import TickerClientLayout from "./client-layout";
 import { getStockProfile, getStockQuote } from "@/lib/api";
+import { SITE_URL } from "@/lib/site";
 
 // Proxy function to get real API data
 async function getTickerData(ticker: string) {
@@ -41,12 +42,12 @@ export async function generateMetadata({
     title: `${tickerData.name} (${ticker}) | $${formatPrice(tickerData.price)} (${formatChange(tickerData.changePercent)}%)`,
     description: `Current quote for ${tickerData.name} (${ticker}) is $${formatPrice(tickerData.price)}. View deep financial metrics (P/E ${tickerData.peRatio}), real-time charts, and calculate fair value on Huntr.`,
     alternates: {
-      canonical: `https://huntrvalue.me/symbol/${ticker}`,
+      canonical: `${SITE_URL}/symbol/${ticker}`,
     },
     openGraph: {
       title: `${tickerData.name} (${ticker}) Stock Price & Fundamental Analysis | Huntr`,
       description: `Analyze ${tickerData.name} like a pro value investor. Access institutional-grade metrics, DCF valuations, and multi-chart views.`,
-      url: `https://huntrvalue.me/symbol/${ticker}`,
+      url: `${SITE_URL}/symbol/${ticker}`,
       type: "website",
     },
     twitter: {
@@ -74,7 +75,7 @@ export default async function TickerLayout({
     "@type": "Dataset",
     "name": `${quoteData.name} (${quoteData.ticker}) Financial Data`,
     "description": `Real-time financial quote and valuation metrics for ${quoteData.name} (${quoteData.ticker}).`,
-    "url": `https://huntrvalue.me/symbol/${quoteData.ticker}`,
+    "url": `${SITE_URL}/symbol/${quoteData.ticker}`,
     "keywords": [quoteData.ticker, "Stock Price", quoteData.exchange, "Financial Data"],
     "creator": {
       "@type": "Organization",

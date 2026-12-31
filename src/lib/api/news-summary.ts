@@ -13,6 +13,7 @@ import "server-only";
 import { getSymbolNews } from "@/lib/api/yahoo";
 import { getCachedData, setCachedData, withSingleFlight } from "@/lib/api/cache";
 import { extractDescription } from "@/lib/market-news";
+import { SITE_URL } from "@/lib/site";
 
 const ALLOWED_HOST = "finance.yahoo.com";
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -73,7 +74,7 @@ export async function getNewsSummary(symbol: string, id: string): Promise<string
       // headers past Node's 16 KB limit and every fetch failed.
       const res = await fetch(url, {
         redirect: "manual",
-        headers: { "user-agent": "Mozilla/5.0 (compatible; HuntrBot/1.0; +https://huntrvalue.me)", accept: "text/html" },
+        headers: { "user-agent": `Mozilla/5.0 (compatible; HuntrBot/1.0; +${SITE_URL})`, accept: "text/html" },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (res.ok && (res.headers.get("content-type") ?? "").includes("text/html")) {

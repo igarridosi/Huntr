@@ -9,6 +9,7 @@ import { ThemeProvider } from "@/providers/theme-provider";
 import { TallyFeedbackWidget } from "@/components/ui/tally-feedback";
 import { PageViews } from "@/components/analytics/page-views";
 import { AppTransition } from "@/components/navigation/app-transition";
+import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const outfit = Outfit({
@@ -24,7 +25,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://huntrvalue.me"),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: "Huntr | Tactical Stock Analysis Platform for Value Investors",
     template: "%s | Huntr",
@@ -48,7 +49,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     locale: "en_US",
-    url: "https://huntrvalue.me",
+    url: SITE_URL,
     siteName: "Huntr",
     title: "Huntr | Tactical Stock Analysis Platform for Value Investors",
     description:
@@ -76,10 +77,10 @@ export default function RootLayout({
     "@graph": [
       {
         "@type": "Organization",
-        "@id": "https://huntrvalue.me/#organization",
+        "@id": `${SITE_URL}/#organization`,
         "name": "Huntr",
-        "url": "https://huntrvalue.me/",
-        "logo": "https://huntrvalue.me/icon.png",
+        "url": `${SITE_URL}/`,
+        "logo": `${SITE_URL}/icon.png`,
         "sameAs": [
           "https://x.com/e4e_codex",
           "https://linkedin.com/company/huntrvalue"
@@ -88,13 +89,13 @@ export default function RootLayout({
       },
       {
         "@type": "SoftwareApplication",
-        "@id": "https://huntrvalue.me/#software",
+        "@id": `${SITE_URL}/#software`,
         "name": "Huntr",
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Windows, macOS, Android, iOS, Web",
-        "url": "https://huntrvalue.me/",
+        "url": `${SITE_URL}/`,
         "creator": {
-          "@id": "https://huntrvalue.me/#organization"
+          "@id": `${SITE_URL}/#organization`
         },
         "description": "Tactical financial analysis platform offering fundamental metrics, multi-chart overviews, and smart watchlists for demanding value investors.",
         "offers": {
@@ -106,7 +107,7 @@ export default function RootLayout({
       },
       {
         "@type": "FAQPage",
-        "@id": "https://huntrvalue.me/#faq",
+        "@id": `${SITE_URL}/#faq`,
         "mainEntity": [
           {
             "@type": "Question",
