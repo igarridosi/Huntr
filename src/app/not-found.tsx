@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft, Calculator, LayoutDashboard, LineChart, ScanSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/lib/constants";
+
+export const metadata: Metadata = { title: "Page not found" };
 
 /** Where a lost reader is most likely headed — the product's main trails. */
 const TRAILS = [
