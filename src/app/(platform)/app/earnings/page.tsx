@@ -6,6 +6,7 @@ import { MaterialPanel } from "@/components/ui/material-panel";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { TickerLogo } from "@/components/ui/ticker-logo";
+import { reportedEps } from "@/lib/financials/figure-source";
 import { cn } from "@/lib/utils";
 import {
   CalendarClock,
@@ -214,12 +215,6 @@ function numberOrNull(value: unknown): number | null {
   return null;
 }
 
-function nonZeroNumberOrNull(value: unknown): number | null {
-  const parsed = numberOrNull(value);
-  if (parsed == null) return null;
-  return Math.abs(parsed) > 1e-9 ? parsed : null;
-}
-
 function inferSurprise(actual: number | null, estimate: number | null): number | null {
   if (
     actual == null ||
@@ -288,8 +283,8 @@ function formatEarningsData(
 
     const existing = merged.get(quarter);
     const sortTs = quarterLabelToTimestamp(quarter);
-    const epsFromFinancials =
-      nonZeroNumberOrNull(row.eps_diluted) ?? nonZeroNumberOrNull(row.eps_basic);
+    // Shown as what the company reported, so never an estimate.
+    const epsFromFinancials = reportedEps(row);
 
     if (existing) {
       if (existing.revenue == null) {

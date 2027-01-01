@@ -9,6 +9,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { formatCurrency, formatCompactNumber } from "@/lib/utils";
+import { SOURCE_MARK, sourceOf } from "@/lib/financials/figure-source";
 import type { FinancialPeriod } from "@/types/financials";
 
 /**
@@ -74,11 +75,14 @@ export function FinancialTable<T extends FinancialPeriod>({
               </TableCell>
               {data.map((period) => {
                 const val = (period as Record<string, unknown>)[row.key];
+                const source = sourceOf(period, row.key);
+                const mark = source && val !== null ? SOURCE_MARK[source] : undefined;
                 return (
                   <TableCell
                     key={period.period}
                     className="text-right font-mono text-[13px] tabular-nums"
                   >
+                    {mark && <span className="mr-0.5 text-mist">{mark}</span>}
                     {formatCell(val, row.format)}
                   </TableCell>
                 );

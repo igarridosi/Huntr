@@ -10,6 +10,7 @@ import {
 } from "@/components/financials/financial-table";
 import { MetricChart } from "@/components/financials/metric-chart";
 import { DataHuntingLoader } from "@/components/stock/data-hunting-loader";
+import { sourceNotes } from "@/lib/financials/figure-source";
 import { cn } from "@/lib/utils";
 import type { PeriodType, FinancialPeriod } from "@/types/financials";
 
@@ -145,6 +146,8 @@ export default function FinancialsPage() {
     }
   };
 
+  const notes = sourceNotes(getData());
+
   // Chart data (annual chronological for trends)
   const annualIncome = sortByDateAsc(financials.income_statement.annual).slice(-ANNUAL_VISIBLE_YEARS);
   const annualCashFlow = sortByDateAsc(financials.cash_flow.annual).slice(-ANNUAL_VISIBLE_YEARS);
@@ -196,6 +199,13 @@ export default function FinancialsPage() {
       {/* Financial Table */}
       <div className="insight-enter rounded-xl bg-wolf-surface px-6 py-4 ring-1 ring-inset ring-wolf-border/50">
         <FinancialTable data={getData()} rows={getRows()} />
+        {notes.length > 0 && (
+          <ul className="mt-3 space-y-1 text-[11px] text-mist/70">
+            {notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {/* Metric Trend Charts (annual only) */}

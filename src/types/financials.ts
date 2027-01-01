@@ -13,6 +13,19 @@ export interface FinancialPeriod {
   source?: "yahoo" | "alphavantage";
 }
 
+/**
+ * Where a figure the vendor did not send came from.
+ *  - computed:  an identity over lines it did send (EBITDA = EBIT + depreciation)
+ *  - filing:    the company's own SEC filing
+ *  - derived:   filed figures subtracted (fourth quarter = year less nine months)
+ *  - operating: operating revenue standing in for total revenue
+ *  - estimate:  an approximation; never to be shown as a reported figure
+ */
+export type FigureSource = "computed" | "filing" | "derived" | "operating" | "estimate";
+
+/** The income lines a vendor can leave out. */
+export type FillableLine = "revenue" | "ebitda" | "eps_basic" | "eps_diluted" | "shares_outstanding_basic" | "shares_outstanding_diluted";
+
 export interface IncomeStatement extends FinancialPeriod {
   revenue: number;
   cost_of_revenue: number;
@@ -25,11 +38,15 @@ export interface IncomeStatement extends FinancialPeriod {
   pre_tax_income: number;
   income_tax: number;
   net_income: number;
-  eps_basic: number;
-  eps_diluted: number;
-  shares_outstanding_basic: number;
-  shares_outstanding_diluted: number;
-  ebitda: number;
+  // Null when no source has the figure. Not 0: a company that earned nothing
+  // and a figure that never arrived are different answers.
+  eps_basic: number | null;
+  eps_diluted: number | null;
+  shares_outstanding_basic: number | null;
+  shares_outstanding_diluted: number | null;
+  ebitda: number | null;
+  /** Lines the vendor did not send, and how each was obtained. Absent: as reported. */
+  sources?: Partial<Record<FillableLine, FigureSource>>;
 }
 
 export interface BalanceSheet extends FinancialPeriod {

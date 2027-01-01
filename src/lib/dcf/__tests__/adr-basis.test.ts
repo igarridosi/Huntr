@@ -62,7 +62,7 @@ describe("conversion", () => {
     expect(out.balance_sheet.annual[0].long_term_debt).toBe(60);
     expect(out.balance_sheet.annual[0].shares_outstanding).toBe(5);
     // Per-share value is preserved in the new units: revenue per share 10 → 30 (×1.5 ×2).
-    expect(inc.revenue / inc.shares_outstanding_diluted).toBe(30);
+    expect(inc.revenue / inc.shares_outstanding_diluted!).toBe(30);
   });
 
   it("converts the filings' facts the same way", () => {

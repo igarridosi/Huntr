@@ -424,7 +424,7 @@ function analyzeEarningsQuality(
     const firstCf = cashflow[0]!; const lastCf = cashflow[n - 1]!;
     const revGrowth  = first.revenue > 0 ? (last.revenue / first.revenue) - 1 : 0;
     const fcfGrowth  = firstCf.free_cash_flow > 0 ? (lastCf.free_cash_flow / firstCf.free_cash_flow) - 1 : 0;
-    const epsGrowth  = first.eps_diluted > 0 ? (last.eps_diluted / first.eps_diluted) - 1 : 0;
+    const epsGrowth  = first.eps_diluted !== null && last.eps_diluted !== null && first.eps_diluted > 0 ? (last.eps_diluted / first.eps_diluted) - 1 : 0;
     hasDivergence = revGrowth > 0.05 && fcfGrowth > 0.02 && epsGrowth < -0.10;
   }
 
@@ -601,11 +601,12 @@ function scoreGrowth(
   const revSeries = income.map(is => is.revenue);
   const epsSeries = income.map(is => is.eps_diluted);
   const fcfSeries = cashflow.map(cf => cf.free_cash_flow);
-  const endsPositive = (series: number[]) => (series.at(-1) ?? 0) > 0;
+  type Series = Array<number | null>;
+  const endsPositive = (series: Series) => (series.at(-1) ?? 0) > 0;
 
   // Choose best available CAGR window depending on mode
   const maxYears  = mode === "deep" ? 5 : 3;
-  const tryWindow = (series: number[]): number | null => {
+  const tryWindow = (series: Series): number | null => {
     for (let y = maxYears; y >= 3; y--) {
       const c = calculateCAGR(series, y as 3 | 5 | 10);
       if (c !== null) return c;
@@ -629,8 +630,10 @@ function scoreGrowth(
 
   // A series that ends in a loss is a fact about growth, not a gap: it
   // scores at the bottom. A series too short to measure is a gap: null.
-  const scoreGrowthOf = (cagr: number | null, series: number[], p: MetricP) =>
-    cagr !== null ? spScore(cagr, p) : series.length >= 4 && !endsPositive(series) ? 0 : null;
+  // So is a last year with no figure, which is not a year that earned nothing.
+  const known = (series: Series) => series.length > 0 && series.at(-1) !== null;
+  const scoreGrowthOf = (cagr: number | null, series: Series, p: MetricP) =>
+    cagr !== null ? spScore(cagr, p) : series.length >= 4 && known(series) && !endsPositive(series) ? 0 : null;
   const revScore = scoreGrowthOf(revCAGR, revSeries, bm.revCagr);
   const fcfScore = scoreGrowthOf(fcfCAGR, fcfSeries, bm.fcfCagr);
 
@@ -638,7 +641,7 @@ function scoreGrowth(
   // revenue's, whose spread is narrower. FCF is weighted more heavily: if
   // EPS is falling while FCF grows strongly, FCF sets a floor for EPS.
   let epsScore = scoreGrowthOf(epsCAGR, epsSeries, bm.fcfCagr);
-  if (fcfScore !== null && fcfCAGR !== null && fcfCAGR > 0.05 && (epsCAGR === null || epsCAGR < 0)) {
+  if (known(epsSeries) && fcfScore !== null && fcfCAGR !== null && fcfCAGR > 0.05 && (epsCAGR === null || epsCAGR < 0)) {
     epsScore = Math.max(epsScore ?? 0, fcfScore * 0.7);
   }
 
@@ -703,7 +706,7 @@ function scoreFinancialHealth(
   const debtEquity     = latestBal.total_equity > 0 ? latestBal.long_term_debt / latestBal.total_equity : null;
   // Cash includes short-term investments, as everywhere else on the page.
   const netDebt        = latestBal.long_term_debt - latestBal.cash_and_equivalents - (latestBal.short_term_investments ?? 0);
-  const netDebtEBITDA  = latestInc && latestInc.ebitda > 0 ? netDebt / latestInc.ebitda : null;
+  const netDebtEBITDA  = latestInc && latestInc.ebitda !== null && latestInc.ebitda > 0 ? netDebt / latestInc.ebitda : null;
   const intCoverage    = latestInc && Math.abs(latestInc.interest_expense) > 0
     ? latestInc.operating_income / Math.abs(latestInc.interest_expense) : null;
   const currentRatio   = latestBal.total_current_liabilities > 0

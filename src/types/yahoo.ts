@@ -275,6 +275,8 @@ export interface YahooQuoteSummaryResult {
 export interface FundamentalsTimeSeriesRow {
   date: Date | number | string;
   periodType?: string; // '12M' for annual, '3M' for quarterly
+  /** Fields Yahoo did not send and how they were filled (Record<field, FigureSource>; see lib/api/statement-gaps.ts). */
+  filled?: unknown;
   [key: string]: unknown;
 }
 
@@ -283,6 +285,8 @@ export interface FundamentalsTimeSeriesRow {
  * Stores raw fundamentalsTimeSeries rows grouped by module and period type.
  */
 export interface TimeSeriesFinancialsCache {
+  /** COMPLETION_VERSION the gaps were filled under; absent on entries written before that existed. */
+  completion?: number;
   income: {
     annual: FundamentalsTimeSeriesRow[];
     quarterly: FundamentalsTimeSeriesRow[];

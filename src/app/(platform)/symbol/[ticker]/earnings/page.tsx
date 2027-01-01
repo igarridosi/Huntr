@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { EarningsLoader } from "@/components/stock/earnings-loader";
 import { useStockProfile, useStockQuote } from "@/hooks/use-stock-data";
+import { reportedEps } from "@/lib/financials/figure-source";
 import type { EarningsHistoryPoint } from "@/types/stock";
 import type { CompanyFinancials } from "@/types/financials";
 
@@ -120,8 +121,8 @@ function formatEarningsData(
 
     const existing = merged.get(quarter);
     const sortTs = quarterLabelToTimestamp(quarter);
-    const epsFromFinancials =
-      nonZeroNumberOrNull(row.eps_diluted) ?? nonZeroNumberOrNull(row.eps_basic);
+    // Shown as what the company reported, so never an estimate.
+    const epsFromFinancials = reportedEps(row);
 
     if (existing) {
       if (existing.revenue == null) {
