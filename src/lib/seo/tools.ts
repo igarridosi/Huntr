@@ -226,7 +226,7 @@ export const TOOLS: Record<ToolId, ToolPage> = {
     about: {
       heading: "What insiders do with their own shares",
       intro:
-        "Executives, directors and large owners of a US company must report their trades to the SEC on Form 4. Enter a ticker to see two years of them, read from the filings themselves.",
+        "Executives, directors and large owners of a US company must report their trades to the SEC on Form 4. Enter a ticker to see the last twelve months of them, read from the filings themselves.",
       points: [
         {
           title: "Buys and sells that mean something",
