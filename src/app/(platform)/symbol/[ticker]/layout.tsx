@@ -1,30 +1,40 @@
-import { Metadata } from "next";
+import { cache } from "react";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import TickerClientLayout from "./client-layout";
-import { getStockProfile, getStockQuote } from "@/lib/api";
+import { lookupStockProfile, lookupStockQuote } from "@/lib/api";
+import { isUnknownCompany } from "@/lib/seo/ticker";
 import { SITE_URL } from "@/lib/site";
+import type { StockLookup } from "@/types/stock";
 
-// Proxy function to get real API data
-async function getTickerData(ticker: string) {
-  const [profile, quote] = await Promise.all([
-    getStockProfile(ticker).catch(() => null),
-    getStockQuote(ticker).catch(() => null),
+const unavailable = (): StockLookup<never> => ({ status: "unavailable", data: null });
+
+/** The company, read once for both the metadata and the page; null if there is no such one. */
+const getTickerData = cache(async (ticker: string) => {
+  const [profileLookup, quoteLookup] = await Promise.all([
+    lookupStockProfile(ticker).catch(unavailable),
+    lookupStockQuote(ticker).catch(unavailable),
   ]);
+  if (isUnknownCompany(profileLookup, quoteLookup)) return null;
+
+  const profile = profileLookup.data;
+  const quote = quoteLookup.data;
 
   return {
     profile,
     quote,
     ticker,
-    name: profile?.name || `${ticker} Corp`,
+    name: profile?.name || ticker,
     price: quote?.price || 0,
     currency: profile?.currency || "USD",
     exchange: profile?.exchange || "NASDAQ",
     change: quote?.day_change || 0,
-    changePercent: quote?.day_change_percent || 0,
+    // The quote holds a fraction; the title and the schema print a percentage.
+    changePercent: (quote?.day_change_percent || 0) * 100,
     marketCap: quote?.market_cap || 0,
     peRatio: quote?.pe_ratio || 0,
-    updatedAt: new Date().toISOString(),
   };
-}
+});
 
 export async function generateMetadata({
   params,
@@ -34,13 +44,22 @@ export async function generateMetadata({
   const resolvedParams = await params;
   const ticker = (resolvedParams.ticker ?? "").toUpperCase();
   const tickerData = await getTickerData(ticker);
+  if (!tickerData) return { title: "Page not found", robots: { index: false } };
 
   const formatPrice = (val: number) => val.toFixed(2);
   const formatChange = (val: number) => (val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2));
 
+  // Without a quote (the source is down) there is no price to announce; it
+  // used to say $0.00.
+  const priced = tickerData.price > 0;
+  const quoted = priced ? `Current quote for ${tickerData.name} (${ticker}) is $${formatPrice(tickerData.price)}. ` : "";
+  const pe = tickerData.peRatio > 0 ? ` (P/E ${tickerData.peRatio.toFixed(1)})` : "";
+
   return {
-    title: `${tickerData.name} (${ticker}) | $${formatPrice(tickerData.price)} (${formatChange(tickerData.changePercent)}%)`,
-    description: `Current quote for ${tickerData.name} (${ticker}) is $${formatPrice(tickerData.price)}. View deep financial metrics (P/E ${tickerData.peRatio}), real-time charts, and calculate fair value on Huntr.`,
+    title: priced
+      ? `${tickerData.name} (${ticker}) | $${formatPrice(tickerData.price)} (${formatChange(tickerData.changePercent)}%)`
+      : `${tickerData.name} (${ticker}) Stock Analysis`,
+    description: `${quoted}View deep financial metrics${pe}, real-time charts, and calculate fair value on Huntr.`,
     alternates: {
       canonical: `${SITE_URL}/symbol/${ticker}`,
     },
@@ -68,6 +87,9 @@ export default async function TickerLayout({
   const resolvedParams = await params;
   const ticker = (resolvedParams.ticker ?? "").toUpperCase();
   const quoteData = await getTickerData(ticker);
+  // A real 404: an invented ticker used to answer 200 with "ZZZZ Corp" at
+  // $0.00, which a search engine can index, one page per typo.
+  if (!quoteData) notFound();
 
   // Financial Data Schema JSON-LD Construction (Using Dataset to avoid validation errors)
   const financialQuoteSchema = {

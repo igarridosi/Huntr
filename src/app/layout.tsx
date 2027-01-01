@@ -27,11 +27,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "Huntr | Tactical Stock Analysis Platform for Value Investors",
+    default: "Free Stock Analysis Tool: DCF Calculator & Screener | Huntr",
     template: "%s | Huntr",
   },
   description:
-    "Discover undervalued stocks with Huntr. The ultimate financial terminal offering fundamental metrics, multi-chart overviews, and smart watchlists. Join the Wolf of Value Street.",
+    "Analyze US stocks with a DCF calculator, stock screener, earnings calendar, insider trades and portfolio tracker. Free, and built for value investors.",
   keywords: [
     "financial analysis",
     "stock screener",
@@ -51,15 +51,15 @@ export const metadata: Metadata = {
     locale: "en_US",
     url: SITE_URL,
     siteName: "Huntr",
-    title: "Huntr | Tactical Stock Analysis Platform for Value Investors",
+    title: "Free Stock Analysis Tool: DCF Calculator & Screener | Huntr",
     description:
-      "Discover undervalued stocks with Huntr. The ultimate financial terminal offering fundamental metrics, multi-chart overviews, and smart watchlists. Join the Wolf of Value Street.",
+      "Analyze US stocks with a DCF calculator, stock screener, earnings calendar, insider trades and portfolio tracker. Free, and built for value investors.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Huntr | Tactical Stock Analysis Platform for Value Investors",
+    title: "Free Stock Analysis Tool: DCF Calculator & Screener | Huntr",
     description:
-      "Discover undervalued stocks with Huntr. The ultimate financial terminal offering fundamental metrics, multi-chart overviews, and smart watchlists. Join the Wolf of Value Street.",
+      "Analyze US stocks with a DCF calculator, stock screener, earnings calendar, insider trades and portfolio tracker. Free, and built for value investors.",
   },
   robots: {
     index: true,

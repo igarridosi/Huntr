@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 /** Per-route layouts override this; it only covers the group's shared default. */
 export const metadata: Metadata = {
-  title: "Sign In — Huntr",
+  title: "Sign In",
   description: "Sign in to your Huntr account. The Wolf of Value Street.",
 };
 
