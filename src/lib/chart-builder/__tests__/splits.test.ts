@@ -66,7 +66,7 @@ describe("EPS", () => {
       },
     } as unknown as CompanyFinancials;
     const out = normalizeShareBasis(fin, { splits: BKNG, sharesNow: 815e6 });
-    const eps = out.income_statement.quarterly.map((r) => Number(r.eps_diluted.toFixed(2)));
+    const eps = out.income_statement.quarterly.map((r) => Number(r.eps_diluted!.toFixed(2)));
     expect(eps).toEqual([1.68, 3.36, 1.66, 0.99]);
     expect(out.income_statement.quarterly[0].shares_outstanding_diluted).toBeCloseTo(34.27e6 * 25, -3);
   });

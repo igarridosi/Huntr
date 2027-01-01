@@ -278,7 +278,7 @@ export function regimesFor(data: CompanyData, totalDebt: number, result: { enter
     capexToRevenue: cash && income && income.revenue > 0 ? Math.abs(cash.capital_expenditures) / income.revenue : null,
     capexHistory,
     terminalWeight: result && result.enterpriseValue > 0 ? result.pvTerminalValue / result.enterpriseValue : null,
-    debtToEbitda: income && income.ebitda > 0 ? totalDebt / income.ebitda : null,
+    debtToEbitda: income && income.ebitda !== null && income.ebitda > 0 ? totalDebt / income.ebitda : null,
     fcfMargin: fcf !== null && income && income.revenue > 0 ? fcf / income.revenue : null,
     perimeter: {
       divergence: data.revenueDivergence?.deviation ?? null,

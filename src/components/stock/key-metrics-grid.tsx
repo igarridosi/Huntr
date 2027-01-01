@@ -6,6 +6,7 @@ import {
   formatPercent,
   formatCompactNumber,
 } from "@/lib/utils";
+import { isEstimated } from "@/lib/financials/figure-source";
 import type { StockQuote } from "@/types/stock";
 import type {
   IncomeStatement,
@@ -110,7 +111,8 @@ function buildMetrics(
     });
     metrics.push({
       label: "EPS (Diluted)",
-      value: formatCurrency(income.eps_diluted),
+      value: income.eps_diluted === null ? "N/A" : formatCurrency(income.eps_diluted),
+      subLabel: isEstimated(income, "eps_diluted") ? "Estimated" : undefined,
     });
 
     const grossMargin = calculateGrossMargin(income.gross_profit, income.revenue);

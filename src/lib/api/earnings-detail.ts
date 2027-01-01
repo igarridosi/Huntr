@@ -305,11 +305,11 @@ function buildFinancialsFromMetrics(
       pre_tax_income: 0,
       income_tax: 0,
       net_income: 0,
-      eps_basic: row.eps ?? 0,
-      eps_diluted: row.eps ?? 0,
-      shares_outstanding_basic: 0,
-      shares_outstanding_diluted: 0,
-      ebitda: 0,
+      eps_basic: row.eps ?? null,
+      eps_diluted: row.eps ?? null,
+      shares_outstanding_basic: null,
+      shares_outstanding_diluted: null,
+      ebitda: null,
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
 

@@ -142,7 +142,7 @@ const monthOf = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice
  */
 export function gaapAnchor(rows: readonly IncomeStatement[]): (date: string) => number | null {
   const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date));
-  const gaap = sorted.map((r) => (r.shares_outstanding_diluted > 0 && r.net_income > 0 ? r.net_income / r.shares_outstanding_diluted : null));
+  const gaap = sorted.map((r) => (r.shares_outstanding_diluted !== null && r.shares_outstanding_diluted > 0 && r.net_income > 0 ? r.net_income / r.shares_outstanding_diluted : null));
   const index = new Map(sorted.map((r, i) => [monthOf(r.date), i] as const));
   return (date) => {
     const i = index.get(monthOf(date));
@@ -152,18 +152,21 @@ export function gaapAnchor(rows: readonly IncomeStatement[]): (date: string) => 
   };
 }
 
+/** A missing figure stays missing. */
+const times = (value: number | null, multiplier: number) => (value === null ? null : value * multiplier);
+
 function normalizeIncome(rows: IncomeStatement[], basis: ShareBasis): IncomeStatement[] {
-  const dil = countMultipliers(rows.map((r) => ({ date: r.date, value: r.shares_outstanding_diluted })), basis.splits, basis.sharesNow);
-  const bas = countMultipliers(rows.map((r) => ({ date: r.date, value: r.shares_outstanding_basic })), basis.splits, basis.sharesNow);
+  const dil = countMultipliers(rows.map((r) => ({ date: r.date, value: r.shares_outstanding_diluted ?? 0 })), basis.splits, basis.sharesNow);
+  const bas = countMultipliers(rows.map((r) => ({ date: r.date, value: r.shares_outstanding_basic ?? 0 })), basis.splits, basis.sharesNow);
   const counted = rows.map((r, i) => ({
     ...r,
-    shares_outstanding_diluted: r.shares_outstanding_diluted * dil[i],
-    shares_outstanding_basic: r.shares_outstanding_basic * bas[i],
+    shares_outstanding_diluted: times(r.shares_outstanding_diluted, dil[i]),
+    shares_outstanding_basic: times(r.shares_outstanding_basic, bas[i]),
   }));
   const anchor = gaapAnchor(counted);
-  const epsD = perShareMultipliers(counted.map((r) => ({ date: r.date, value: r.eps_diluted })), basis.splits, anchor);
-  const epsB = perShareMultipliers(counted.map((r) => ({ date: r.date, value: r.eps_basic })), basis.splits, anchor);
-  return counted.map((r, i) => ({ ...r, eps_diluted: r.eps_diluted * epsD[i], eps_basic: r.eps_basic * epsB[i] }));
+  const epsD = perShareMultipliers(counted.map((r) => ({ date: r.date, value: r.eps_diluted ?? 0 })), basis.splits, anchor);
+  const epsB = perShareMultipliers(counted.map((r) => ({ date: r.date, value: r.eps_basic ?? 0 })), basis.splits, anchor);
+  return counted.map((r, i) => ({ ...r, eps_diluted: times(r.eps_diluted, epsD[i]), eps_basic: times(r.eps_basic, epsB[i]) }));
 }
 
 function normalizeBalance(rows: BalanceSheet[], basis: ShareBasis): BalanceSheet[] {

@@ -13,6 +13,7 @@ import type {
   BalanceSheet,
   CashFlowStatement,
   CompanyFinancials,
+  FigureSource,
 } from "@/types/financials";
 import type {
   YahooQuoteSummaryResult,
@@ -186,7 +187,7 @@ export function mapToStockQuote(
  * Robustly parse a date from Yahoo fundamentalsTimeSeries.
  * The date field can be a Date object, Unix timestamp (seconds), or ISO string.
  */
-function parseTimeSeriesDate(raw: unknown): Date {
+export function parseTimeSeriesDate(raw: unknown): Date {
   if (raw instanceof Date) return raw;
   if (typeof raw === "number") {
     // Unix timestamps from Yahoo are in seconds; JS uses milliseconds
@@ -200,6 +201,12 @@ function parseTimeSeriesDate(raw: unknown): Date {
 function tsn(row: Record<string, unknown>, field: string): number {
   const val = row[field];
   return typeof val === "number" ? val : 0;
+}
+
+/** The same field, or null when Yahoo did not send it. */
+function tsnOrNull(row: Record<string, unknown>, field: string): number | null {
+  const val = row[field];
+  return typeof val === "number" && Number.isFinite(val) ? val : null;
 }
 
 /** Check if a row has at least one of the required sentinel fields. */
@@ -245,18 +252,54 @@ function isSubstantialIncomeRow(row: Record<string, unknown>): boolean {
 // Income Statement — fundamentalsTimeSeries mapper
 // ─────────────────────────────────────────────────────────
 
+/**
+ * Total revenue. Yahoo stopped sending it; gross profit plus cost of revenue
+ * is the same figure. Operating revenue is not always: on a bank or an
+ * insurer it leaves lines out, so it comes last and is marked.
+ */
+function revenueOf(row: Record<string, unknown>): { value: number; source?: FigureSource } {
+  const total = tsn(row, "totalRevenue");
+  if (total) return { value: total };
+  const gross = tsnOrNull(row, "grossProfit");
+  const cost = tsnOrNull(row, "costOfRevenue");
+  const operating = tsn(row, "operatingRevenue");
+  if (gross !== null && cost !== null && gross + cost > 0) return { value: gross + cost, source: "computed" };
+  return operating ? { value: operating, source: "operating" } : { value: 0 };
+}
+
+/** EBITDA as Yahoo defines it: EBIT plus the depreciation it reconciles to. */
+function ebitdaOf(row: Record<string, unknown>): { value: number | null; source?: FigureSource } {
+  const reported = tsnOrNull(row, "EBITDA");
+  if (reported !== null) return { value: reported };
+  const ebit = tsnOrNull(row, "EBIT");
+  const depreciation = tsnOrNull(row, "reconciledDepreciation");
+  return ebit !== null && depreciation !== null ? { value: ebit + depreciation, source: "computed" } : { value: null };
+}
+
 function mapTsIncomeRow(
   row: Record<string, unknown>,
   isAnnual: boolean
 ): IncomeStatement {
   const date = parseTimeSeriesDate(row.date);
-  const totalRevenue = tsn(row, "totalRevenue") || tsn(row, "operatingRevenue");
+  const revenue = revenueOf(row);
+  const ebitda = ebitdaOf(row);
+  const filled = (row.filled ?? {}) as Record<string, FigureSource | undefined>;
+  const sources = Object.fromEntries(
+    Object.entries({
+      revenue: revenue.source ?? filled.totalRevenue,
+      ebitda: ebitda.source ?? filled.EBITDA,
+      eps_basic: filled.basicEPS,
+      eps_diluted: filled.dilutedEPS,
+      shares_outstanding_basic: filled.basicAverageShares,
+      shares_outstanding_diluted: filled.dilutedAverageShares,
+    }).filter(([, source]) => source !== undefined)
+  ) as IncomeStatement["sources"];
   return {
     period: toPeriodLabel(date, isAnnual),
     date: toDateString(date),
     currency: "USD",
     source: "yahoo",
-    revenue: totalRevenue,
+    revenue: revenue.value,
     cost_of_revenue: tsn(row, "costOfRevenue"),
     gross_profit: tsn(row, "grossProfit"),
     operating_expenses: tsn(row, "operatingExpense"),
@@ -266,11 +309,12 @@ function mapTsIncomeRow(
     pre_tax_income: tsn(row, "pretaxIncome"),
     income_tax: tsn(row, "taxProvision"),
     net_income: tsn(row, "netIncome"),
-    eps_basic: tsn(row, "basicEPS"),
-    eps_diluted: tsn(row, "dilutedEPS"),
-    shares_outstanding_basic: tsn(row, "basicAverageShares"),
-    shares_outstanding_diluted: tsn(row, "dilutedAverageShares"),
-    ebitda: tsn(row, "EBITDA"),
+    eps_basic: tsnOrNull(row, "basicEPS"),
+    eps_diluted: tsnOrNull(row, "dilutedEPS"),
+    shares_outstanding_basic: tsnOrNull(row, "basicAverageShares"),
+    shares_outstanding_diluted: tsnOrNull(row, "dilutedAverageShares"),
+    ebitda: ebitda.value,
+    ...(sources && Object.keys(sources).length > 0 ? { sources } : {}),
   };
 }
 

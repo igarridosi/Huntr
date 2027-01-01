@@ -10,7 +10,7 @@
  * Returns null if insufficient data or invalid values (start ≤ 0).
  */
 export function calculateCAGR(
-  values: number[],
+  values: ReadonlyArray<number | null>,
   years: 3 | 5 | 10
 ): number | null {
   // Need at least (years + 1) data points
@@ -18,6 +18,9 @@ export function calculateCAGR(
 
   const endValue = values[values.length - 1];
   const startValue = values[values.length - 1 - years];
+
+  // Guard: a year with no figure is not a year at zero
+  if (startValue === null || endValue === null) return null;
 
   // Guard: start value must be positive for meaningful calculation
   if (startValue <= 0) return null;

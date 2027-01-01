@@ -123,9 +123,15 @@ const byDateDesc = <T extends { date: string }>(rows: T[]) =>
   rows.slice().sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
 /** Trailing twelve months: the last four quarters summed, else the last fiscal year. */
-function ttm<T extends { date: string }>(quarterly: T[], annual: T[], pick: (row: T) => number): number | null {
+function ttm<T extends { date: string }>(quarterly: T[], annual: T[], pick: (row: T) => number | null): number | null {
   const q = byDateDesc(quarterly).slice(0, 4);
-  if (q.length === 4) return q.reduce((sum, row) => sum + (pick(row) ?? 0), 0);
+  // A missing quarter makes the sum missing, not smaller.
+  if (q.length === 4) {
+    return q.reduce<number | null>((sum, row) => {
+      const value = pick(row);
+      return sum === null || value === null ? null : sum + value;
+    }, 0);
+  }
   const latest = byDateDesc(annual)[0];
   return latest ? pick(latest) : null;
 }

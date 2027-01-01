@@ -25,6 +25,7 @@ import { calculateQualityScore } from "@/lib/calculations/quality-score";
 import { fetchAlphaFinancials, getAlphaAvailability } from "@/app/actions/stock";
 import { useSupabase } from "@/providers/supabase-provider";
 import { useAuthGate } from "@/providers/auth-gate-provider";
+import { isEstimated } from "@/lib/financials/figure-source";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
 import type { PeriodType } from "@/types/financials";
 import type { CompanyFinancials } from "@/types/financials";
@@ -295,16 +296,20 @@ export default function OverviewPage() {
       date: is.date,
     }));
 
-    const ebitdaAnnual: MetricChartCardData[] = incomeAnnual.map((is) => ({
+    // A period without the figure is left out; drawn as 0 it would be a result.
+    const withFigure = (rows: Array<Omit<MetricChartCardData, "value"> & { value: number | null }>): MetricChartCardData[] =>
+      rows.filter((row): row is MetricChartCardData => row.value !== null);
+
+    const ebitdaAnnual = withFigure(incomeAnnual.map((is) => ({
       period: fmt(is.period, "annual"),
       value: is.ebitda,
       date: is.date,
-    }));
-    const ebitdaQuarterly: MetricChartCardData[] = incomeQuarterly.map((is) => ({
+    })));
+    const ebitdaQuarterly = withFigure(incomeQuarterly.map((is) => ({
       period: fmt(is.period, "quarterly"),
       value: is.ebitda,
       date: is.date,
-    }));
+    })));
 
     const fcfAnnual: MetricChartCardData[] = cashFlowAnnual.map((cf) => ({
       period: fmt(cf.period, "annual"),
@@ -328,24 +333,21 @@ export default function OverviewPage() {
       date: is.date,
     }));
 
-    const epsAnnual: MetricChartCardData[] = incomeAnnual.map((is) => ({
+    const epsOf = (is: (typeof incomeAnnual)[number]): number | null =>
+      is.eps_diluted ||
+      (is.shares_outstanding_diluted !== null && is.shares_outstanding_diluted > 0
+        ? is.net_income / is.shares_outstanding_diluted
+        : null);
+    const epsAnnual = withFigure(incomeAnnual.map((is) => ({
       period: fmt(is.period, "annual"),
-      value:
-        is.eps_diluted ||
-        (is.shares_outstanding_diluted > 0
-          ? is.net_income / is.shares_outstanding_diluted
-          : 0),
+      value: epsOf(is),
       date: is.date,
-    }));
-    const epsQuarterly: MetricChartCardData[] = incomeQuarterly.map((is) => ({
+    })));
+    const epsQuarterly = withFigure(incomeQuarterly.map((is) => ({
       period: fmt(is.period, "quarterly"),
-      value:
-        is.eps_diluted ||
-        (is.shares_outstanding_diluted > 0
-          ? is.net_income / is.shares_outstanding_diluted
-          : 0),
+      value: epsOf(is),
       date: is.date,
-    }));
+    })));
 
     const cashDebtAnnual: MetricChartCardData[] = balanceAnnual.map((bs) => ({
       period: fmt(bs.period, "annual"),
@@ -827,7 +829,7 @@ export default function OverviewPage() {
             formatter={dollarFmt}
           />
           <MetricChartCard
-            title="EPS"
+            title={financials?.income_statement[periodType].some((row) => isEstimated(row, "eps_diluted")) ? "EPS (estimated)" : "EPS"}
             builder={{ ticker, metric: "eps_diluted" }}
             data={charts.eps.data}
             annualData={charts.eps.annualData}

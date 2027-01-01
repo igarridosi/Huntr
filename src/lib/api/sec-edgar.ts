@@ -17,6 +17,7 @@
  * and the caller falls back to Yahoo, marked as such in the UI.
  */
 
+import { perShareFacts, type PerShareFacts } from "@/lib/api/statement-gaps";
 import { DILUTION_ALLOWANCE, MARKET_CAP_TOLERANCE, shareCountReconciles } from "@/lib/dcf/share-reconcile";
 
 const SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json";
@@ -387,6 +388,20 @@ export async function getCompanyFacts(
 
   companyFactsCache.set(cik, request);
   return request;
+}
+
+/**
+ * EPS and weighted share counts as filed. Reads the whole facts file and
+ * keeps only these: `getCompanyFacts` holds every file it parses for the life
+ * of the process, which a cron over hundreds of companies cannot afford.
+ */
+export async function getFiledPerShareFacts(ticker: string): Promise<PerShareFacts | null> {
+  const cik = await resolveCIK(ticker);
+  if (!cik) return null;
+  const held = companyFactsCache.get(cik);
+  if (held) return perShareFacts(await held);
+  const payload = (await secFetch(`${SEC_FACTS_URL}/CIK${cik}.json`)) as { facts?: Record<string, Record<string, unknown>> } | null;
+  return perShareFacts(payload?.facts ?? null);
 }
 
 // ─────────────────────────────────────────────────────────

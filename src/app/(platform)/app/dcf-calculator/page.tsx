@@ -945,18 +945,19 @@ export default function DcfCalculatorPage() {
     const latest = annualIncome.at(-1);
     if (!latest) return;
 
-    const epsSeries = annualIncome.map((i) => i.eps_diluted).filter((v) => v > 0);
+    const epsSeries = annualIncome.map((i) => i.eps_diluted).filter((v): v is number => v !== null && v > 0);
     const epsGrowth3y = calculateCAGR(epsSeries, 3);
 
-    setEpsInputs({
-      eps: Math.max(0, latest.eps_diluted),
+    setEpsInputs((current) => ({
+      // No EPS on file leaves the typed one alone rather than zeroing it.
+      eps: latest.eps_diluted === null ? current.eps : Math.max(0, latest.eps_diluted),
       growth: Math.max(-0.1, Math.min(0.35, epsGrowth3y ?? 0.12)),
       targetPE:
         quote.pe_ratio > 0
           ? Math.max(8, Math.min(40, quote.pe_ratio * 0.9))
           : 20,
       targetReturn: 0.15,
-    });
+    }));
   }, [quote, companyFinancials]);
 
   // What the engine runs on: the live inputs with the adjustments applied

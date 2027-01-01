@@ -36,6 +36,16 @@ import {
   getFinancialsFromAlphaVantage,
 } from "@/lib/api/alphavantage";
 import { repairAlphaFinancials } from "@/lib/api/alpha-repair";
+import { getFiledPerShareFacts } from "@/lib/api/sec-edgar";
+import {
+  COMPLETION_VERSION,
+  buybackFraction,
+  countIsWholeCompany,
+  estimateEps,
+  fillFromFilings,
+  hasPerShareFigures,
+  mergeWithCached,
+} from "@/lib/api/statement-gaps";
 import {
   mapToStockProfile,
   mapToStockQuote,
@@ -204,6 +214,8 @@ interface SwrResourceOptions<T> {
   staleWhileRevalidateMs: number;
   fetchFresh: () => Promise<T | null>;
   isUsable?: (value: T | null) => value is T;
+  /** False for a value worth serving but written under older rules: it is refreshed as if it were stale. */
+  isCurrent?: (value: T) => boolean;
   onRefreshError?: (error: unknown) => void;
 }
 
@@ -263,11 +275,12 @@ async function lookupWithSWR<T>(options: SwrResourceOptions<T>): Promise<StockLo
       }
     });
 
-  if (cached.status === "fresh" && isUsable(cached.data)) {
+  const isCurrent = (value: T) => options.isCurrent?.(value) ?? true;
+  if (cached.status === "fresh" && isUsable(cached.data) && isCurrent(cached.data)) {
     return { status: "found", data: cached.data };
   }
 
-  if (cached.status === "stale" && isUsable(cached.data)) {
+  if (cached.status !== "miss" && isUsable(cached.data)) {
     void refresh();
     return { status: "found", data: cached.data };
   }
@@ -336,6 +349,34 @@ async function fetchTimeSeriesModule(
   }
 }
 
+async function completeStatements(
+  ticker: string,
+  fresh: { annual: FundamentalsTimeSeriesRow[]; quarterly: FundamentalsTimeSeriesRow[] }
+): Promise<{ annual: FundamentalsTimeSeriesRow[]; quarterly: FundamentalsTimeSeriesRow[] }> {
+  if (fresh.annual.length === 0) return fresh;
+
+  // Whatever its age: a period that closed does not go out of date.
+  const cached = await getCachedDataState<TimeSeriesFinancialsCache>(ticker, "financials-v2", Number.POSITIVE_INFINITY);
+  let { annual, quarterly } = mergeWithCached(fresh, cached.data);
+  const incomplete = () => ![...annual, ...quarterly].every(hasPerShareFigures);
+  if (!incomplete()) return { annual, quarterly };
+
+  const [facts, basis] = await Promise.all([
+    getFiledPerShareFacts(ticker).catch(() => null),
+    getShareBasis(ticker).catch(() => null),
+  ]);
+  // Without the splits a filed EPS cannot be put on today's shares.
+  if (basis) {
+    annual = fillFromFilings(annual, "annual", facts, basis.splits);
+    quarterly = fillFromFilings(quarterly, "quarterly", facts, basis.splits);
+  }
+  if (incomplete() && countIsWholeCompany([...annual, ...quarterly], basis?.sharesNow ?? null)) {
+    annual = estimateEps(annual);
+    quarterly = estimateEps(quarterly);
+  }
+  return { annual, quarterly };
+}
+
 /**
  * Every statement, in one call per period type.
  *
@@ -349,16 +390,22 @@ async function fetchTimeSeriesModule(
  * `all` is the accepted value and returns the three statements' fields
  * together, which the mappers already pick apart by field name. So the same
  * rows are handed to each statement and each takes what it recognises.
+ *
+ * Yahoo drops fields without notice, so the answer is completed before it is
+ * cached: see lib/api/statement-gaps.ts for what may fill a gap, and in
+ * which order. The filings are only read when something is missing.
  */
 async function fetchAllFinancialTimeSeries(
   ticker: string
 ): Promise<TimeSeriesFinancialsCache> {
-  const [annual, quarterly] = await Promise.all([
+  const [freshAnnual, freshQuarterly] = await Promise.all([
     fetchTimeSeriesModule(ticker, "all", "annual"),
     fetchTimeSeriesModule(ticker, "all", "quarterly"),
   ]);
+  const { annual, quarterly } = await completeStatements(ticker, { annual: freshAnnual, quarterly: freshQuarterly });
 
   return {
+    completion: COMPLETION_VERSION,
     income: { annual, quarterly },
     balance: { annual, quarterly },
     cashflow: { annual, quarterly },
@@ -495,6 +542,7 @@ export async function getFinancials(
       staleWhileRevalidateMs: SWR.FINANCIALS,
       fetchFresh: async () => fetchAllFinancialTimeSeries(key),
       isUsable: isTimeSeriesShape,
+      isCurrent: (value) => value.completion === COMPLETION_VERSION,
       onRefreshError: (error) => {
         console.error(`[Yahoo] Failed to fetch financials for ${key}:`, error);
       },
@@ -1875,12 +1923,10 @@ export async function getBatchIntradayTrend(
   return result;
 }
 
-const MAX_PLAUSIBLE_BUYBACK = 0.2;
-
 async function getTickerBuybackStrength(ticker: string): Promise<number> {
   const key = ticker.toUpperCase();
-  // v2: the rule below changed, so values cached under the old one are ignored.
-  const cacheKey = `${key}-buyback-strength-v2`;
+  // v3: v2 holds zeros written when Yahoo stopped sending the diluted count.
+  const cacheKey = `${key}-buyback-strength-v3`;
 
   const cached = await getCachedData<{ pct: number }>(
     cacheKey,
@@ -1891,51 +1937,9 @@ async function getTickerBuybackStrength(ticker: string): Promise<number> {
     return cached.pct;
   }
 
-  let pct = 0;
-
-  try {
-    const now = new Date();
-    const period2 = `${now.getFullYear() + 1}-12-31`;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rows: any[] = await (yahooFinance as any).fundamentalsTimeSeries(
-      key,
-      {
-        period1: "2018-01-01",
-        period2,
-        type: "annual",
-        module: "financials",
-      },
-      { validateResult: false }
-    );
-
-    const normalized = (Array.isArray(rows) ? rows : [])
-      .map((row) => ({
-        date: new Date((row?.date as string) ?? 0).getTime(),
-        shares: (row?.dilutedAverageShares as number) ?? 0,
-      }))
-      .filter((row) => Number.isFinite(row.date) && row.shares > 0)
-      .sort((a, b) => a.date - b.date);
-
-    // Three fiscal years at least: in the year of an IPO or a share-class
-    // conversion the weighted average share count swings for reasons that
-    // have nothing to do with buybacks (FIG and CRCL read as 30% "buybacks").
-    if (normalized.length >= 3) {
-      const previous = normalized[normalized.length - 2].shares;
-      const current = normalized[normalized.length - 1].shares;
-
-      if (previous > 0) {
-        pct = (previous - current) / previous;
-      }
-    }
-
-    // No company retires a fifth of its shares in a year through buybacks;
-    // a drop that size is a data error or a restructuring (TRV read 99%).
-    if (pct > MAX_PLAUSIBLE_BUYBACK) pct = 0;
-  } catch (error) {
-    console.error(`[Yahoo] Buyback strength failed for ${key}:`, error);
-    pct = 0;
-  }
+  const pct = buybackFraction(await fetchTimeSeriesModule(key, "all", "annual"));
+  // No counts is not "no buybacks": shown as none, but asked again next time.
+  if (pct === null) return 0;
 
   await setCachedData(
     cacheKey,

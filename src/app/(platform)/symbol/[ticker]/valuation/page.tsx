@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ROUTES } from "@/lib/constants";
 import { cn, formatCurrency, formatPercent } from "@/lib/utils";
+import { isEstimated } from "@/lib/financials/figure-source";
 import { cagrOf, impliedFcfGrowth, positionIn, priceOn, spreadOf, type Spread } from "@/lib/valuation/snapshot";
 import type { CompanyFinancials } from "@/types/financials";
 import type { StockQuote } from "@/types/stock";
@@ -47,6 +48,8 @@ const MULTIPLE_HELP: Record<MultipleKey, string> = {
 };
 
 interface Analysis {
+  /** True when a year's EPS is worked out rather than reported, and with it that year's P/E. */
+  epsEstimated: boolean;
   years: number;
   fiscalLabel: string;
   now: Partial<Record<MultipleKey, number>>;
@@ -66,9 +69,12 @@ function sameYear(a: string, b: string) {
   return Math.abs(new Date(a).getTime() - new Date(b).getTime()) < 45 * 86_400_000;
 }
 
-function ttm<T extends { date: string }>(quarterly: T[], annual: T[], pick: (row: T) => number): number | null {
+const add = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+
+function ttm<T extends { date: string }>(quarterly: T[], annual: T[], pick: (row: T) => number | null): number | null {
   const q = byDate(quarterly).slice(-4);
-  if (q.length === 4) return q.reduce((sum, row) => sum + (pick(row) ?? 0), 0);
+  // A missing quarter makes the sum missing, not smaller.
+  if (q.length === 4) return q.reduce<number | null>((sum, row) => add(sum, pick(row)), 0);
   const last = byDate(annual).at(-1);
   return last ? pick(last) : null;
 }
@@ -84,14 +90,15 @@ function analyse(quote: StockQuote, fin: CompanyFinancials, history: Array<{ dat
   for (const is of income) {
     const price = priceOn(history, is.date);
     if (!price) continue;
-    const s = is.shares_outstanding_diluted > 0 ? is.shares_outstanding_diluted : shares;
+    // The average count, else the one on that year's balance sheet, else today's.
+    const s = [is.shares_outstanding_diluted, balance.find((row) => sameYear(row.date, is.date))?.shares_outstanding].find((n) => n != null && n > 0) ?? shares;
     const cf = cash.find((row) => sameYear(row.date, is.date));
     const bs = balance.find((row) => sameYear(row.date, is.date));
     const cap = price * s;
-    if (is.eps_diluted > 0) past.pe.push(price / is.eps_diluted);
+    if (is.eps_diluted !== null && is.eps_diluted > 0) past.pe.push(price / is.eps_diluted);
     if (is.revenue > 0) past.ps.push(cap / is.revenue);
     if (cf && cf.free_cash_flow > 0) past.pfcf.push(cap / cf.free_cash_flow);
-    if (bs && is.ebitda > 0) past.evEbitda.push((cap + bs.long_term_debt - bs.cash_and_equivalents) / is.ebitda);
+    if (bs && is.ebitda !== null && is.ebitda > 0) past.evEbitda.push((cap + bs.long_term_debt - bs.cash_and_equivalents) / is.ebitda);
   }
 
   // ---- today, on the last twelve months ----
@@ -134,16 +141,24 @@ function analyse(quote: StockQuote, fin: CompanyFinancials, history: Array<{ dat
     field.push({ key, low: value(spread.min), mid: value(spread.median), high: value(spread.max) });
   });
 
-  const series = (label: string, values: Array<{ year: string; value: number }>, money: boolean) => ({
-    label,
-    values,
-    money,
-    cagr: cagrOf(values.map((v) => v.value)),
-    yoy: values.length >= 2 && values.at(-2)!.value > 0 ? values.at(-1)!.value / values.at(-2)!.value - 1 : null,
-  });
+  const series = (label: string, all: Array<{ year: string; value: number | null }>, money: boolean) => {
+    const values = all.filter((v): v is { year: string; value: number } => v.value !== null);
+    // With a year missing, the steps between values are no longer one year each.
+    const whole = values.length === all.length;
+    return {
+      label,
+      values,
+      money,
+      cagr: whole ? cagrOf(values.map((v) => v.value)) : null,
+      yoy: whole && values.length >= 2 && values.at(-2)!.value > 0 ? values.at(-1)!.value / values.at(-2)!.value - 1 : null,
+    };
+  };
   const year = (d: string) => String(new Date(d).getUTCFullYear());
 
+  const epsEstimated = income.some((r) => isEstimated(r, "eps_diluted"));
+
   return {
+    epsEstimated,
     years: income.length,
     fiscalLabel: income.at(-1)?.period ?? "",
     now,
@@ -154,7 +169,7 @@ function analyse(quote: StockQuote, fin: CompanyFinancials, history: Array<{ dat
     ev,
     growth: [
       series("Revenue", income.map((r) => ({ year: year(r.date), value: r.revenue })), true),
-      series("EPS", income.map((r) => ({ year: year(r.date), value: r.eps_diluted })), false),
+      series(epsEstimated ? "EPS (estimated)" : "EPS", income.map((r) => ({ year: year(r.date), value: r.eps_diluted })), false),
       series("Free cash flow", cash.map((r) => ({ year: year(r.date), value: r.free_cash_flow })), true),
     ],
   };
@@ -209,6 +224,8 @@ export default function ValuationPage() {
       <p className="text-[11px] text-mist/70">
         GAAP figures from the filings, prices at each fiscal year-end. A reference, not a price target: check it against the
         DCF and the quality score before acting on it.
+        {analysis.epsEstimated &&
+          " Reported EPS was not available for every year: where it was missing, EPS and the P/E built on it are estimates, net income over the shares outstanding at year-end."}
       </p>
     </div>
   );

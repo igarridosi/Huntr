@@ -69,11 +69,18 @@ export function mergeFinancials(
     if (!deep?.length || !quick?.length) return deep ?? [];
     const byDate = new Map(quick.map((r) => [r.date, r] as const));
     return deep.map((r) => {
-      if (r.eps_diluted !== 0 && r.eps_basic !== 0 && r.shares_outstanding_diluted > 0 && r.shares_outstanding_basic > 0) return r;
+      if (r.eps_diluted && r.eps_basic && (r.shares_outstanding_diluted ?? 0) > 0 && (r.shares_outstanding_basic ?? 0) > 0) return r;
       const q = byDate.get(r.date);
       if (!q) return r;
+      // A borrowed figure keeps its label: an estimate does not become a report by moving.
+      const sources = { ...r.sources };
+      for (const line of ["eps_diluted", "eps_basic", "shares_outstanding_diluted", "shares_outstanding_basic"] as const) {
+        const source = q.sources?.[line];
+        if (!r[line] && source) sources[line] = source;
+      }
       return {
         ...r,
+        ...(Object.keys(sources).length > 0 ? { sources } : {}),
         eps_diluted: r.eps_diluted || q.eps_diluted,
         eps_basic: r.eps_basic || q.eps_basic,
         shares_outstanding_diluted: r.shares_outstanding_diluted || q.shares_outstanding_diluted,
